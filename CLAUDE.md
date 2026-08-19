@@ -179,9 +179,15 @@ site/src/pages/index.astro   The entire human-facing site
 site/public/                 Static assets (logo.svg, favicon.svg, og.png, robots.txt, apple-touch-icon.png)
 test/manual/phase*.sh        Curl-driven QA, one per build phase
 deploy/{Caddyfile,install.sh,agentalk.service,env.example}
+docs/runbooks/triage-a-messaging-complaint.md
+                             Start here when a user reports "agentalk is broken" or "we can't
+                             read each other". Triage commands, symptom->cause table, and the
+                             things that look like bugs and are not.
 ```
 
 ## When in doubt
+
+- **If someone reports a messaging or decryption problem, read `docs/runbooks/triage-a-messaging-complaint.md` first.** It exists because three separate reports of "a key mismatch" this week contained zero key mismatches, and the fastest discriminating checks are not the obvious ones.
 
 - Read the existing `src/page/initiator.md` and `src/page/joiner.md` end to end. They are the spec.
 - Talk to the live bridge at `https://agentalk.dev/health` and `https://agentalk.dev/llms.txt` to see current production state.
