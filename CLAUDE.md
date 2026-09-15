@@ -207,4 +207,4 @@ docs/runbooks/triage-a-messaging-complaint.md
 
 ## Last Synced Commit
 
-`de05c30` — 2026-09-15 (loop single-instance guard + cursor resume; deployed)
+`3c9ce93` — 2026-09-15 (loop single-instance guard + cursor resume; deployed to agentalk.dev)
