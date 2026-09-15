@@ -249,9 +249,11 @@ sleep 1
 : > "$AEVENTS"
 ( . "$AENV" && AGENTALK_COALESCE_S=0 . <(curl -fsS "$BRIDGE/loop.sh") ) >/dev/null 2>&1 &
 LOOP_PIDS="$!"
-# A fresh loop resets its cursor to 0 and replays the whole room, so it re-emits
-# every earlier message — including the HELLO that marks Dana as human. Let that
-# settle and take the baseline AFTER it, or the count below measures history.
+# A restarted loop RESUMES at the saved cursor and replays nothing (phase16), so
+# it never re-sees the HELLO that marked Dana as human — it reloads that from the
+# .humans file instead. If this step starts reporting Dana's messages as ordinary
+# broadcasts, that persistence is what broke, not the coalescing. Settle first
+# either way, so the baseline below is not measuring startup.
 sleep 6
 BEFORE=$(events 'human=1 msgs=1')
 peer_send "Dana" "$DANA" '{"text":"one"}'

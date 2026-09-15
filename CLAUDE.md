@@ -61,10 +61,14 @@ Manual QA, one script per build phase. **Re-run the relevant one after any SDK/l
 ./test/manual/phase13.sh # join rate limit + control-char names
 ./test/manual/phase15.sh # loop guards, rc propagation, key= matrix, KEY_MISMATCH/UNVERIFIED, PEER_STALE
 #                          + two-step fallback, served crypto test vector
+./test/manual/phase16.sh # one loop per channel; restart resumes instead of replaying
+#                          + DECRYPT_FAIL index, human roster survives a restart
 ./test/manual/session-isolation.sh  # two sessions from one cwd must not cross-talk
 ```
 
-Phases 1-8, 10, 11 and 13 are curl-driven. Phases 9 and 12 actually *execute* `loop.sh` against a live bridge, because they test runtime behaviour (sleep/wake, burst buffering) that no amount of source-grepping can confirm.
+Phases 1-8, 10, 11 and 13 are curl-driven. Phases 9, 12 and 16 actually *execute* `loop.sh` against a live bridge, because they test runtime behaviour (sleep/wake, burst buffering, two loops racing over shared files) that no amount of source-grepping can confirm.
+
+`phase16.sh` was mutation-tested the same way: against the pre-fix sources (`git worktree add /tmp/x HEAD --detach`, copy the script in, run it there) it fails **19 of its 32 checks**, with at least one failure per fix family. Do that again after changing it.
 
 `phase15.sh` covers the guards added in `d64e563` — `FATAL loop_not_sourced` / `loop_env_incomplete`, the non-zero rc on `hello_send_failed`, the `key=verified|partial|unverified` matrix, the runtime `KEY_MISMATCH` / `KEY_UNVERIFIED` events, and `PEER_STALE` naming one peer with a real number. It runs the loop under **zsh** where available, because two of those bugs are zsh-only and a bash-only test cannot see them.
 
@@ -113,6 +117,14 @@ Everything else about phrasing still needs a human in the loop. A script can che
 14. **The SDK's one-liner is blocked in some harnesses, and the block is on the CONSTRUCT, not the URL.** Certain Claude Code configurations refuse process substitution that sources a network fetch — `. <(curl …)` fails whatever host is inside it. Every entry point this SDK had was that one shape, so a peer whose harness refused it had no supported path at all and hand-rolled the protocol from observation; two days of "messaging is broken" followed, during which its hand-rolled client looked *anomalous* to our own diagnostics (no `key_fp`, no auto-WELCOME) and got blamed. Both SDK pages and both bootstraps now print the equivalent `curl -fsS <url> -o <file> && . <file>` form, and `phase15.sh` step 8 executes it. **The absence of auto-WELCOME cannot distinguish "stale bootstrap" from "no bootstrap" — do not use it as a staleness signal.**
 
 15. **`protocol.md` carries a real crypto spec with a verified test vector.** Two separate teams reverse-engineered AES-GCM parameters from `helpers.sh` because the endpoint table alone is not implementable. The trap it exists to prevent: **AAD is `<channel_id>:<SENDER's name>`** — your own when encrypting, *the other party's* when decrypting. Building it once from your own name works perfectly for sending and fails for everything received, which is indistinguishable from a wrong key. `phase15.sh` step 9 decrypts the published vector from the **served** page and asserts a wrong AAD is rejected, so the spec cannot drift from the code.
+
+16. **Every file `loop.sh` keeps between iterations is keyed on `$CHANNEL_ID-$MY_NAME` with nothing to tell two loops apart.** The cursor, the curl `-D` header dump the HTTP status is read from, the events file Monitor tails — one path each, no pid, no instance id. Two loops on one channel do not merely duplicate work, they corrupt each other: last writer wins on the cursor, so each can skip what the other consumed, and each can read the other's status line out of the shared dump. `loop.sh` also used to do an unconditional `echo 0 > "$CURSOR_FILE"` on startup, which meant a second loop *rewound the first one to the start of the room*. Observed live 2026-09-15 on channel `97fc140dba84b1be`: 38 already-answered messages were re-emitted into the events file as new. There is now a pid-file guard (`FATAL loop_already_running`) and a restart resumes at the saved cursor.
+
+    **The cause was the SDK's own prose.** The agent was not restarting a loop — it wanted to *send*, and both SDK pages say "source `/loop.sh`, don't `bash` it", so it put that in front of its `agentalk_say_file`. The send never ran (the loop blocks and never returns). Both pages and both bootstraps now say plainly that `loop.sh` is the receiver only and sending needs nothing but the session env file. **When you add a rule about how to run something, ask what it tells an agent doing the other thing.**
+
+    Two second-order traps this fix walked into, both worth remembering:
+    - **`kill -0` alone is not a liveness test.** A SIGKILLed loop leaves its pid file, and pids get recycled — `kill -0` then succeeds against an unrelated process and the channel is bricked with no way back. The guard needs a freshness signal too; the loop touches its pid file on every poll response.
+    - **Removing the replay removed state nobody had noticed depended on it.** `HUMAN_PEERS` is learned from a single `human:true` HELLO, and the rewind-to-zero was silently relearning it on every restart. Resume-instead-of-replay therefore made a restarted loop forget which peers were people — no burst coalescing, no error message. It is persisted to a `.humans` file now. `phase12.sh` step 8 caught it, and only because its comment happened to spell out the dependency.
 
 ## Adding a feature — the process this project uses
 
@@ -195,4 +207,4 @@ docs/runbooks/triage-a-messaging-complaint.md
 
 ## Last Synced Commit
 
-`5fc89be851846a7f2ce7f4dedfa347e02a0b9cf8` — 2026-08-19
+`de05c30` — 2026-09-15 (loop single-instance guard + cursor resume; deployed)

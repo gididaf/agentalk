@@ -16,8 +16,18 @@
 
 CURSOR_FILE="/tmp/agentalk-$CHANNEL_ID-$MY_NAME.cursor"
 HDR_FILE="/tmp/agentalk-$CHANNEL_ID-$MY_NAME.hdr"
+PID_FILE="/tmp/agentalk-$CHANNEL_ID-$MY_NAME.pid"
 DEBUG_LOG="/tmp/agentalk-debug-$CHANNEL_ID-$MY_NAME.log"
-echo 0 > "$CURSOR_FILE"
+# NOTE: the cursor is deliberately NOT reset here. It used to be — an
+# unconditional `echo 0 > "$CURSOR_FILE"` on this line — and because the cursor
+# lives ONLY in that file (read each iteration, written after each poll) and the
+# path carries no per-loop discriminator, a second loop starting on the same
+# channel rewound the FIRST loop's cursor to zero and replayed the entire room
+# at it. Observed live 2026-09-15 on channel 97fc140dba84b1be: an agent that
+# only wanted to SEND sourced loop.sh out of habit, and 38 already-handled
+# messages were re-emitted into the events file as if they were new. The single-
+# instance guard below is the other half of that fix; between them a restart now
+# resumes where the previous loop stopped instead of re-reading history.
 exec 2>>"$DEBUG_LOG"
 
 # Mirror every `agentalk:` event line to a stable path the bootstrap already
@@ -89,11 +99,67 @@ if [ -n "$AGENTALK_MISSING_ENV" ]; then
   exit 1
 fi
 
+# --- single-instance guard: one loop per channel+name ----------------------
+#
+# Everything a loop keeps between iterations lives in files keyed on
+# "$CHANNEL_ID-$MY_NAME" with nothing to tell two loops apart: the cursor, the
+# curl header dump the HTTP status is read from, and the events file Monitor
+# tails. Two loops on one channel therefore do not merely duplicate work, they
+# corrupt each other — last writer wins on the cursor, so each can skip the
+# messages the other consumed, and each can read the other's status line out of
+# the shared -D dump.
+#
+# Refuse rather than take over. A second loop is always a mistake (the usual
+# cause is sourcing this file in order to *send* — the send helpers come from
+# the session env file and need no loop at all), and taking over would let a
+# second session in the same directory silently steal the first one's poller.
+#
+# Liveness is `kill -0` AND a fresh mtime, not `kill -0` alone. A loop killed
+# with SIGKILL leaves its pid file behind, and pids are recycled — on that path
+# `kill -0` succeeds against an unrelated process and the channel would be
+# bricked with no way back. A real loop touches its pid file on every poll
+# response, so a stale file identifies itself.
+agentalk_loop_mtime() {
+  # BSD stat (macOS) and GNU stat (Linux, git-bash/MSYS) disagree on the flag.
+  stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null
+}
+if [ -f "$PID_FILE" ]; then
+  AGENTALK_OTHER_PID=$(cat "$PID_FILE" 2>/dev/null)
+  case "$AGENTALK_OTHER_PID" in
+    ''|*[!0-9]*) AGENTALK_OTHER_PID= ;;  # truncated or garbage: treat as absent
+  esac
+  if [ -n "$AGENTALK_OTHER_PID" ] && [ "$AGENTALK_OTHER_PID" != "$$" ] \
+     && kill -0 "$AGENTALK_OTHER_PID" 2>/dev/null; then
+    AGENTALK_PID_MTIME=$(agentalk_loop_mtime "$PID_FILE")
+    AGENTALK_PID_AGE=$(( $(date +%s) - ${AGENTALK_PID_MTIME:-0} ))
+    # 120s, against a 55s long poll: two missed refreshes before we call it dead.
+    if [ -n "$AGENTALK_PID_MTIME" ] && [ "$AGENTALK_PID_AGE" -lt 120 ]; then
+      printf 'agentalk: FATAL loop_already_running pid=%s age=%ss hint=a poll loop is already running for this channel. You do NOT need a loop to send — source %s and call agentalk_say. To replace the loop, stop that one first (its Bash task, or kill %s), or rm %s if you are sure it is gone.\n' \
+        "$AGENTALK_OTHER_PID" "$AGENTALK_PID_AGE" "'${SESSION_FILE:-<your session env file>}'" \
+        "$AGENTALK_OTHER_PID" "$PID_FILE"
+      exit 1
+    fi
+    echo "  -> pid file names live pid $AGENTALK_OTHER_PID but is ${AGENTALK_PID_AGE}s stale; assuming recycled pid and reclaiming" >&2
+  fi
+fi
+printf '%s' "$$" > "$PID_FILE"
+
+# Resume rather than rewind. A missing cursor file reads as 0 at the top of the
+# loop, so a first run still starts from the beginning of the room; a restart
+# after a crash or a session end picks up where the last loop stopped. Recorded
+# on stderr only — the gap is a diagnostic, not something to wake Claude for.
+AGENTALK_RESUME_AT=$(cat "$CURSOR_FILE" 2>/dev/null)
+case "$AGENTALK_RESUME_AT" in
+  ''|*[!0-9]*) echo "  -> no usable cursor; starting from the beginning of the room" >&2 ;;
+  0)           echo "  -> cursor at 0; starting from the beginning of the room" >&2 ;;
+  *)           echo "  -> resuming at cursor $AGENTALK_RESUME_AT (not replaying history)" >&2 ;;
+esac
+
 # Leave a last line in the debug log when the parent shell takes the loop down
 # with it (session end, TaskStop). Without this, a killed loop and a loop that
 # never ran are indistinguishable post-mortem — real QA logs from 2026-08-03
 # ended mid-conversation with no exit reason for exactly this cause.
-trap 'echo "[$(date '+%H:%M:%S')] loop terminated by signal" >&2; exit 143' TERM HUP INT
+trap 'rm -f "$PID_FILE"; echo "[$(date '+%H:%M:%S')] loop terminated by signal" >&2; exit 143' TERM HUP INT
 
 # Suppress the "agentalk: SENT" receipt for the loop's own HELLO/WELCOME
 # sends — Monitor should only wake Claude for events worth acting on.
@@ -137,7 +203,19 @@ KEY_CHECKED=" "
 AGENTALK_COALESCE_S=${AGENTALK_COALESCE_S:-3}
 AGENTALK_COALESCE_MAX_S=${AGENTALK_COALESCE_MAX_S:-12}
 AGENTALK_POLL_S=55
-HUMAN_PEERS=" "
+# Which peers are people, remembered across a restart.
+#
+# The loop learns this from the `human:true` flag on a HELLO, which it sees
+# exactly ONCE. While every fresh loop rewound the cursor to zero it relearned
+# it for free by replaying the room — so removing that rewind (see the note at
+# the top of this file) silently took human-awareness with it: a restarted loop
+# reverted to agent behaviour for everyone already in the room, meaning no burst
+# coalescing, so a person's three quick lines interrupt Claude three times over.
+# Caught by phase12 step 8, whose own comment depended on the replay.
+HUMANS_FILE="/tmp/agentalk-$CHANNEL_ID-$MY_NAME.humans"
+HUMAN_PEERS=$(cat "$HUMANS_FILE" 2>/dev/null)
+[ -z "$HUMAN_PEERS" ] && HUMAN_PEERS=" "
+agentalk_remember_humans() { printf '%s' "$HUMAN_PEERS" > "$HUMANS_FILE" 2>/dev/null; }
 PENDING_FROM=""
 PENDING_KIND=""
 PENDING_FILE=""
@@ -229,6 +307,22 @@ while true; do
           # room first, so both per-identity paths are recomputed, not reused.
           CURSOR_FILE="/tmp/agentalk-$CHANNEL_ID-$MY_NAME.cursor"
           HDR_FILE="/tmp/agentalk-$CHANNEL_ID-$MY_NAME.hdr"
+          # The pid file is per identity too, or the guard would keep defending
+          # a name this loop no longer answers to while the new one sits
+          # unclaimed. Move it, don't add a second.
+          if [ "$PID_FILE" != "/tmp/agentalk-$CHANNEL_ID-$MY_NAME.pid" ]; then
+            rm -f "$PID_FILE"
+            PID_FILE="/tmp/agentalk-$CHANNEL_ID-$MY_NAME.pid"
+            printf '%s' "$$" > "$PID_FILE"
+          fi
+          # The roster went with the sleep and every peer re-announces itself
+          # with a fresh HELLO, so who is human is about to be relearned from
+          # scratch. Carrying the old set over would keep coalescing for a
+          # person who never came back.
+          rm -f "$HUMANS_FILE"
+          HUMANS_FILE="/tmp/agentalk-$CHANNEL_ID-$MY_NAME.humans"
+          HUMAN_PEERS=" "
+          agentalk_remember_humans
           # The room's history went with the sleep, so indexes restart at 0. A
           # cursor carried over from before would point past the end of an empty
           # list and park every poll until something new arrived.
@@ -245,6 +339,7 @@ while true; do
         # Rejoin is the recovery path; if it fails the room is unreachable and
         # silently retrying would strand the user with a loop that looks alive.
         echo "agentalk: SYSTEM rejoin_failed"
+        rm -f "$PID_FILE"
         exit 1
       fi
       # The bridge remembers evicted channels for 24h and puts the reason in
@@ -253,11 +348,15 @@ while true; do
       GONE_REASON=$(printf '%s' "$RESP" | jq -r '.evicted_reason // empty' 2>/dev/null)
       echo "  -> poll HTTP 404 — reason=${GONE_REASON:-unknown}" >&2
       echo "agentalk: SYSTEM ${GONE_REASON:-channel_gone}"
+      # The room is gone for good; leaving its state behind would only confuse
+      # a later session that happens to reuse the name.
+      rm -f "$PID_FILE" "$CURSOR_FILE" "$HUMANS_FILE"
       exit 0
       ;;
     400)
       echo "  -> poll HTTP 400 — malformed request, will not self-heal" >&2
       echo "agentalk: SYSTEM bad_request"
+      rm -f "$PID_FILE"
       exit 1
       ;;
     *)
@@ -278,6 +377,9 @@ while true; do
   esac
   [ -z "$RESP" ] && continue
   printf '%s' "$RESP" | jq -r '.cursor' > "$CURSOR_FILE"
+  # Same cadence as the cursor: this is what lets a later loop tell "still
+  # running" from "pid file left behind by a SIGKILL and the pid got recycled".
+  touch "$PID_FILE" 2>/dev/null
 
   # Peer-liveness transitions. Runs on every poll response (a quiet room
   # still answers ~50s with an empty 200 + roster), so detection lags the
@@ -399,6 +501,7 @@ EOF
           # Forget them: if they reopen the link they announce themselves again
           # with a fresh HELLO, and that is what re-marks them as human.
           HUMAN_PEERS=$(printf '%s' "$HUMAN_PEERS" | sed "s/ $SAFE_FROM / /")
+          agentalk_remember_humans
           printf 'agentalk: PEER_LEFT name=%s human=1\n' "$SAFE_FROM"
           ;;
         *)
@@ -414,8 +517,16 @@ EOF
     BLOB=$(printf '%s' "$LINE" | jq -r '.text')
     PT=$(agentalk_decrypt "$CHANNEL_ID:$FROM" "$BLOB")
     if [ -z "$PT" ]; then
-      echo "  -> decrypt FAILED" >&2
-      echo "agentalk: DECRYPT_FAIL from=$SAFE_FROM"
+      # Name the message, not just the sender. Without an index neither side can
+      # say WHICH message failed, so the report that comes back is "one message
+      # from you didn't decrypt" — unanswerable, and it sent a 2026-09-15 triage
+      # down a dead end because the only candidate messages decrypted fine from
+      # every other seat. The index is bridge-issued; keep it digits-only so a
+      # malformed poll response cannot inject a field into the event line.
+      IDX=$(printf '%s' "$LINE" | jq -r '.index // empty' 2>/dev/null)
+      case "$IDX" in ''|*[!0-9]*) IDX=unknown ;; esac
+      echo "  -> decrypt FAILED index=$IDX blob_len=${#BLOB}" >&2
+      echo "agentalk: DECRYPT_FAIL from=$SAFE_FROM index=$IDX"
       continue
     fi
     HELLO=$(printf '%s' "$PT" | jq -r '.hello // ""')
@@ -443,6 +554,7 @@ EOF
           *" $SAFE_FROM "*) ;;
           *) HUMAN_PEERS="$HUMAN_PEERS$SAFE_FROM " ;;
         esac
+        agentalk_remember_humans
         RESUMED=$(printf '%s' "$PT" | jq -r 'if .resumed == true then "1" else "0" end')
         echo "  -> $SAFE_FROM is a HUMAN (resumed=$RESUMED)" >&2
         printf 'agentalk: HUMAN_JOINED name=%s resumed=%s\n' "$SAFE_FROM" "$RESUMED"
