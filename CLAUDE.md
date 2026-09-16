@@ -176,7 +176,8 @@ When removing files under `src/` or `site/`, rsync with `--delete` — stale sou
 
 ```
 src/bridge/index.ts          Hono routes, UA sniffing, rate-limit wiring
-src/bridge/channels.ts       In-memory channel state, hibernate/resume, eviction, long-poll waiters
+src/bridge/channels.ts       In-memory channel state, hibernate/resume, eviction, long-poll waiters,
+                             per-participant cursor-rewind detection (poll_cursor_rewind)
 src/bridge/rate-limit.ts     Per-IP token bucket
 src/bridge/metrics.ts        Prometheus /metrics
 src/page/render.ts           Markdown/shell template substitution + HEX validation
@@ -214,4 +215,4 @@ docs/runbooks/triage-a-messaging-complaint.md
 
 ## Last Synced Commit
 
-`3c9ce93` — 2026-09-15 (loop single-instance guard + cursor resume; deployed to agentalk.dev)
+`eb0b8273a730ac090abc6f1f09622005914ac8a6` — 2026-09-16
