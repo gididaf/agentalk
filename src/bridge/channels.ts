@@ -34,6 +34,11 @@ export interface Participant {
   // stops advancing this even while the channel itself stays warm — it is the
   // per-peer liveness signal the roster exposes as last_seen_s.
   lastSeenAt: number;
+  // Cursor-rewind detection. See the block in poll() for what these mean and
+  // why they are a high-water mark plus a latch rather than "the last `since`
+  // we saw". Neither field reaches a client: rosterOf projects explicitly.
+  cursorHighWater: number;
+  cursorRewound: boolean;
 }
 
 export interface RosterEntry {
@@ -116,6 +121,23 @@ export type EvictionListener = (channelId: string, creatorIp: string, reason: Ev
 // would make a room unresumable, which is the exact failure this feature exists
 // to prevent.
 export type HibernationListener = (channelId: string, creatorIp: string) => void;
+// Fired when a participant polls for messages it has already been given — the
+// server-side signature of a second poll loop having rewound the first one's
+// cursor (the 2026-09-15 incident, CLAUDE.md gotcha 16). The client-side guard
+// in loop.sh prevents this locally; this listener is how we see it happen on a
+// peer's machine, which is where we were blind.
+//
+// Object argument, unlike the two positional listeners above, and deliberately:
+// `since` and `highWater` are adjacent same-typed numbers that would transpose
+// at a call site with no type error, and a silently transposed rewind report is
+// worse than no report at all.
+export type CursorRewindListener = (e: {
+  channelId: string;
+  participantId: string;
+  name: string;
+  since: number;
+  highWater: number;
+}) => void;
 
 export class ChannelStore {
   private channels = new Map<string, Channel>();
@@ -130,10 +152,12 @@ export class ChannelStore {
   };
   private listeners: Set<EvictionListener> = new Set();
   private hibernationListeners: Set<HibernationListener> = new Set();
+  private cursorRewindListeners: Set<CursorRewindListener> = new Set();
   private totalChannelsCreated = 0;
   private totalMessagesSent = 0;
   private totalHibernations = 0;
   private totalResumes = 0;
+  private totalCursorRewinds = 0;
 
   constructor(public readonly config: ChannelStoreConfig = loadChannelStoreConfig()) {}
 
@@ -143,6 +167,10 @@ export class ChannelStore {
 
   onHibernation(listener: HibernationListener): void {
     this.hibernationListeners.add(listener);
+  }
+
+  onCursorRewind(listener: CursorRewindListener): void {
+    this.cursorRewindListeners.add(listener);
   }
 
   createChannel(creatorIp: string): { channel_id: string; token: string } {
@@ -248,6 +276,8 @@ export class ChannelStore {
       joinedAt: now,
       keyFp: fp,
       lastSeenAt: now,
+      cursorHighWater: 0,
+      cursorRewound: false,
     });
     ch.lastActivity = now;
     this.append(ch, { type: "join", from: name });
@@ -335,6 +365,56 @@ export class ChannelStore {
     }
     ch.lastActivity = Date.now();
     pollingP.lastSeenAt = ch.lastActivity;
+
+    // --- cursor-rewind detection ------------------------------------------
+    //
+    // Is this participant asking for messages it has already been given? That
+    // is the server-side signature of the 2026-09-15 incident (CLAUDE.md gotcha
+    // 16): a second poll loop started on a live channel, and because the cursor
+    // lived only in a file with no per-loop discriminator, it rewound the
+    // RUNNING loop to the start of the room and replayed 38 answered messages.
+    // loop.sh now refuses a second loop, but that guard only protects machines
+    // running the current client — this is how we see it happen on a peer's.
+    //
+    // Placement matters twice over. It is after every guard, so an
+    // unauthorized, hibernating or evicted caller can never emit an event; and
+    // it is before `current` is read below, so one copy covers both the
+    // fast-path return and the parked-Waiter path. A rewind that happens to
+    // land on a long-poll is the same anomaly and must count.
+    //
+    // High-water mark plus a latch, NOT a comparison against the last `since`
+    // seen. Two loops sharing one participant_id alternate — A(38), B(0),
+    // A(38), B(1), A(38), B(2)… — so against last-seen every B poll is a rewind
+    // and every A poll re-arms it: an event on roughly every other request for
+    // the life of the episode. Here A's repeated 38 equals the high-water and
+    // B's climb stays under it, so the whole episode is one line.
+    //
+    // Known limitation: the latch clears only when `since` strictly exceeds the
+    // old high-water. If the room goes quiet and nobody polls above it, a
+    // second rewind is swallowed. Accepted trade for one-line-per-episode.
+    //
+    // Known benign source: the triage runbook (§1.2 and §1.4) tells an operator
+    // to poll since=0 with their OWN participant_id while their loop runs. That
+    // is byte-identical to the bug and fires here. It is documented rather than
+    // suppressed — any heuristic that could tell them apart would have to trust
+    // the client to self-identify, which an ACCIDENTAL second loop never will.
+    if (since > pollingP.cursorHighWater) {
+      pollingP.cursorHighWater = since;
+      pollingP.cursorRewound = false;
+    } else if (since < pollingP.cursorHighWater && !pollingP.cursorRewound) {
+      pollingP.cursorRewound = true;
+      this.totalCursorRewinds++;
+      for (const l of this.cursorRewindListeners) {
+        l({
+          channelId: ch.id,
+          participantId: pollingP.id,
+          name: pollingP.name,
+          since,
+          highWater: pollingP.cursorHighWater,
+        });
+      }
+    }
+
     const current = ch.messages.length;
     if (since < current) {
       const messages = ch.messages.slice(since);
@@ -519,6 +599,7 @@ export class ChannelStore {
       total_messages_sent: this.totalMessagesSent,
       total_hibernations: this.totalHibernations,
       total_resumes: this.totalResumes,
+      total_cursor_rewinds: this.totalCursorRewinds,
     };
   }
 }

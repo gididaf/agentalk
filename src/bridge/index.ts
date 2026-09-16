@@ -34,6 +34,21 @@ store.onHibernation((channelId, creatorIp) => {
   rateLimiter.releaseChannel(creatorIp, channelId);
   log("channel_hibernated", { channel_id: channelId });
 });
+// A participant asking for messages it already had. `name` is here because the
+// `join` event carries a name but no participant_id — without it this line
+// cannot be correlated with anything else in the journal (runbook §1.3).
+// `rewound_by` is derivable but it is the number an incident gets described in
+// ("38 messages replayed"), so don't make the operator subtract.
+store.onCursorRewind((e) => {
+  log("poll_cursor_rewind", {
+    channel_id: e.channelId,
+    participant_id: e.participantId,
+    name: e.name,
+    since: e.since,
+    high_water: e.highWater,
+    rewound_by: e.highWater - e.since,
+  });
+});
 store.startSweep();
 const app = new Hono();
 

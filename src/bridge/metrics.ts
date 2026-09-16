@@ -82,6 +82,17 @@ export function renderMetrics(
     metricLine("agentalk_resumes_total", stats.total_resumes),
   );
 
+  // One per episode, not per poll — a rewound loop climbs back through dozens
+  // of polls and they are one incident. Unlabelled on purpose: the only
+  // candidate labels are channel_id and participant_id, both unbounded
+  // cardinality. Identity lives in the poll_cursor_rewind log line; this
+  // answers only "did it happen, and how often".
+  lines.push(
+    "# HELP agentalk_cursor_rewinds_total Participants that polled for messages already delivered to them (a second poll loop, or a stale client).",
+    "# TYPE agentalk_cursor_rewinds_total counter",
+    metricLine("agentalk_cursor_rewinds_total", stats.total_cursor_rewinds),
+  );
+
   lines.push(
     "# HELP agentalk_ratelimit_rejections_total Requests rejected by the per-IP rate limiter.",
     "# TYPE agentalk_ratelimit_rejections_total counter",

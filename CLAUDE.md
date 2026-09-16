@@ -62,13 +62,16 @@ Manual QA, one script per build phase. **Re-run the relevant one after any SDK/l
 ./test/manual/phase15.sh # loop guards, rc propagation, key= matrix, KEY_MISMATCH/UNVERIFIED, PEER_STALE
 #                          + two-step fallback, served crypto test vector
 ./test/manual/phase16.sh # one loop per channel; restart resumes instead of replaying
-#                          + DECRYPT_FAIL index, human roster survives a restart
+#                          + DECRYPT_FAIL index, human roster survives a restart,
+#                          + server-side poll_cursor_rewind detection
 ./test/manual/session-isolation.sh  # two sessions from one cwd must not cross-talk
 ```
 
 Phases 1-8, 10, 11 and 13 are curl-driven. Phases 9, 12 and 16 actually *execute* `loop.sh` against a live bridge, because they test runtime behaviour (sleep/wake, burst buffering, two loops racing over shared files) that no amount of source-grepping can confirm.
 
-`phase16.sh` was mutation-tested the same way: against the pre-fix sources (`git worktree add /tmp/x HEAD --detach`, copy the script in, run it there) it fails **19 of its 32 checks**, with at least one failure per fix family. Do that again after changing it.
+`phase16.sh` was mutation-tested the same way: against the pre-fix sources (`git worktree add /tmp/x HEAD --detach`, copy the script in, run it there) it fails **19 of its 32 checks**, with at least one failure per fix family. Do that again after changing it. Its step 12 (server-side rewind detection) was mutation-tested separately against `555c52d` and fails **6 of its 7 checks** there; the seventh is deliberately a guard rather than a gate — it asserts that monotonic polling emits *nothing*, which also holds on sources with no detector at all, and it exists so a detector that fires on every poll cannot pass unnoticed. Its comment says so.
+
+**Assert absolute counts in that step, never deltas from the previous check.** `got - before` is `0 - 0 = 0` on sources where the feature does not exist, so a delta-based assertion passes the mutation test while checking nothing. That is the precise shape of the rot that hit six of seven gates here.
 
 `phase15.sh` covers the guards added in `d64e563` — `FATAL loop_not_sourced` / `loop_env_incomplete`, the non-zero rc on `hello_send_failed`, the `key=verified|partial|unverified` matrix, the runtime `KEY_MISMATCH` / `KEY_UNVERIFIED` events, and `PEER_STALE` naming one peer with a real number. It runs the loop under **zsh** where available, because two of those bugs are zsh-only and a bash-only test cannot see them.
 
@@ -125,6 +128,10 @@ Everything else about phrasing still needs a human in the loop. A script can che
     Two second-order traps this fix walked into, both worth remembering:
     - **`kill -0` alone is not a liveness test.** A SIGKILLed loop leaves its pid file, and pids get recycled — `kill -0` then succeeds against an unrelated process and the channel is bricked with no way back. The guard needs a freshness signal too; the loop touches its pid file on every poll response.
     - **Removing the replay removed state nobody had noticed depended on it.** `HUMAN_PEERS` is learned from a single `human:true` HELLO, and the rewind-to-zero was silently relearning it on every restart. Resume-instead-of-replay therefore made a restarted loop forget which peers were people — no burst coalescing, no error message. It is persisted to a `.humans` file now. `phase12.sh` step 8 caught it, and only because its comment happened to spell out the dependency.
+
+    **The bridge could not see any of this, and now it can.** The client-side guard only protects machines running the current `loop.sh` — a peer on a stale client still rewinds, and that is precisely the peer you cannot inspect. The request log was no help: `c.req.path` excludes the query string, so `participant_id` and `since` never reached it, and `Waiter` is `{since, resolve, timer}` with no identity, so two concurrent polls from one participant are indistinguishable from two participants. `ChannelStore.poll()` now keeps a per-participant **high-water mark plus a latch** and emits `poll_cursor_rewind` (with `name`, `since`, `high_water`, `rewound_by`) plus `agentalk_cursor_rewinds_total` / `/health.total_cursor_rewinds`. Two design notes worth keeping:
+    - **High-water, not last-seen.** Two loops sharing a `participant_id` alternate — A(38), B(0), A(38), B(1)… — so a last-seen comparison flags every other request for the life of the episode. A high-water mark with a latch that clears only when `since` strictly exceeds it collapses the whole episode to one line. The cost: if the room goes quiet and nobody polls above the old mark, a second rewind is swallowed.
+    - **The runbook's own §1.2/§1.4 triage polls trip it, and that is not fixed.** They poll `since=0` with the operator's own participant id, which is byte-identical to the bug. Any heuristic separating them would have to trust the client to self-identify, and an *accidental* second loop never will — suppressing would blind the check to its own reason for existing. Documented in runbook §4 instead. Gotcha 13 again: ask what a check prints on the path where it fires for nothing.
 
 ## Adding a feature — the process this project uses
 

@@ -28,6 +28,10 @@
 #  - DECRYPT_FAIL names the message index, not just the sender
 #  - both SDK pages and both bootstraps tell the agent not to source loop.sh
 #    to send, and document loop_already_running
+#  - the BRIDGE logs poll_cursor_rewind when a participant asks for messages it
+#    already had, exactly once per episode, and counts it in /metrics and
+#    /health — the client-side guard only covers machines running the current
+#    loop.sh, and a peer on a stale client was invisible to us entirely
 #
 # Run under zsh where available: loop.sh is SOURCED, and on macOS that means
 # zsh. The guard uses `case` globbing and arithmetic that behave differently
@@ -368,6 +372,89 @@ for pair in "initiator:$BS_I" "joiner:$BS_J"; do
     && ok "$who bootstrap says to arm the loop exactly once" \
     || bad "$who bootstrap does not warn against a second loop"
 done
+
+# ---------------------------------------------------------------------------
+step "12. the BRIDGE detects a cursor rewind, server-side"
+# The client-side guard above only protects machines running the current
+# loop.sh. A peer on another machine running a stale client still rewinds, and
+# until now the bridge could not see it: the request log records path but not
+# query string, so participant_id and since never reached it. These checks are
+# pure curl against the bridge — no loop involved, because this is a property
+# of the server, not of loop.sh.
+RP=$(peer_join "rewindpeer")
+REWIND_JSONL=/tmp/agentalk-p16-rewinds.jsonl
+
+# Lines for OUR participant only. jq on empty input yields an empty file, so
+# this is 0 rather than an error when nothing has been logged.
+rewinds() {
+  grep '"event":"poll_cursor_rewind"' "$BRIDGE_LOG" 2>/dev/null \
+    | jq -c --arg p "$RP" 'select(.participant_id == $p)' 2>/dev/null > "$REWIND_JSONL"
+  wc -l < "$REWIND_JSONL" | tr -d ' '
+}
+# -m 6 because a poll at or past the end parks for CH_POLL_TIMEOUT_MS (2s here).
+rpoll() {
+  curl -fsS "$BRIDGE/channels/$CHANNEL_ID/poll?token=$TOKEN&participant_id=$RP&since=$1" \
+    -m 6 2>/dev/null || true
+}
+
+LEN=$(rpoll 0 | jq -r '.cursor')
+case "${LEN:-}" in ''|*[!0-9]*) bad "could not read the room cursor (got '${LEN:-empty}')"; LEN=0 ;; esac
+
+# Guard, not a gate: this also passes on unmodified sources, where nothing is
+# ever logged. It is here so a detector that fires on EVERY poll — which would
+# be worse than none — cannot go unnoticed.
+rpoll 1 >/dev/null; rpoll 2 >/dev/null
+[ "$(rewinds)" -eq 0 ] \
+  && ok "monotonic polling produced no rewind events" \
+  || bad "a forward-only poll sequence was flagged as a rewind"
+
+rpoll "$LEN" >/dev/null   # set the high-water at the end of the room
+rpoll 0 >/dev/null        # ...then ask for the whole room again
+sleep 0.5
+[ "$(rewinds)" -eq 1 ] \
+  && ok "a rewind emitted exactly one poll_cursor_rewind" \
+  || bad "expected 1 rewind event, got $(rewinds)"
+
+# ABSOLUTE, never a delta from the check above: on unmodified sources a delta
+# is 0-0=0 and would pass, which is exactly how six of seven gates rotted here.
+rpoll 0 >/dev/null; rpoll 0 >/dev/null
+sleep 0.5
+[ "$(rewinds)" -eq 1 ] \
+  && ok "the latch holds — a climbing loop does not re-log every poll" \
+  || bad "expected still 1 event after repeat rewinds, got $(rewinds)"
+
+peer_send "botpeer" "$BOT" '{"text":"past the high-water"}'
+sleep 1
+rpoll $((LEN + 1)) >/dev/null   # strictly past the old high-water: re-arms
+rpoll 0 >/dev/null
+sleep 0.5
+[ "$(rewinds)" -eq 2 ] \
+  && ok "the latch re-arms once the participant gets past its high-water" \
+  || bad "expected 2 events after a second episode, got $(rewinds)"
+
+LAST=$(tail -n 1 "$REWIND_JSONL")
+printf '%s' "$LAST" | jq -e \
+  --argjson hw $((LEN + 1)) '.name == "rewindpeer" and .high_water == $hw and .rewound_by == $hw' \
+  >/dev/null 2>&1 \
+  && ok "the event names the peer and the magnitude (high_water=$((LEN + 1)))" \
+  || bad "event payload is not usable: $LAST"
+
+# Equality, not >=: catches a counter drifting from the listener in EITHER
+# direction, which a threshold would hide.
+ALL_REWINDS=$(grep -c '"event":"poll_cursor_rewind"' "$BRIDGE_LOG" 2>/dev/null) || ALL_REWINDS=0
+METRIC=$(curl -fsS "$BRIDGE/metrics" 2>/dev/null | awk '/^agentalk_cursor_rewinds_total /{print $2}')
+[ -n "$METRIC" ] && [ "$METRIC" = "${ALL_REWINDS:-0}" ] \
+  && ok "agentalk_cursor_rewinds_total ($METRIC) matches the log exactly" \
+  || bad "metric='${METRIC:-absent}' but the log has ${ALL_REWINDS:-0} rewind lines"
+
+HEALTH_REWINDS=$(curl -fsS "$BRIDGE/health" 2>/dev/null | jq -r '.total_cursor_rewinds // "absent"')
+case "$HEALTH_REWINDS" in
+  ''|absent|null) bad "/health does not expose total_cursor_rewinds (stats() not wired)" ;;
+  *[!0-9]*)       bad "/health total_cursor_rewinds is not a number: $HEALTH_REWINDS" ;;
+  *) [ "$HEALTH_REWINDS" -ge 2 ] \
+       && ok "/health reports total_cursor_rewinds=$HEALTH_REWINDS (no VM access needed)" \
+       || bad "/health total_cursor_rewinds=$HEALTH_REWINDS, expected >= 2" ;;
+esac
 
 # ---------------------------------------------------------------------------
 echo
