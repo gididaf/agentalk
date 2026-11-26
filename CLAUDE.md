@@ -47,7 +47,7 @@ npm run typecheck   # tsc --noEmit
 
 The server caches rendered pages (`renderApp`, `renderClientLib`, CSP hashes) in memory: **restart the bridge after editing `src/page/*`** (tsx watch only restarts on `src/` TS changes it imports — page assets are read files).
 
-QA gates (`test/manual/rNN-*.sh`): r01 API auth matrix + DM filtering · r02 pages, routing, CSP-as-a-browser-hashes-it, retired routes (a v1 loop must exit), build cp list · r03 persistence across `kill -9` · r04 served test vectors vs independent impl · r05 browser block ↔ node interop · r06 kick + rotation · r07 admin link, rename, delete · r08 files · r09 quotas, names, rate limits · r10 presence · r11 registry, catch-up, single receiver · r12 loop events, mentions, human burst coalescing · r13 app static/XSS/CSP. `RUN_REAL_CLAUDE=1 ./test/manual/phase14-real-claude.sh` spends real tokens.
+QA gates (`test/manual/rNN-*.sh`): r01 API auth matrix + DM filtering · r02 pages, routing, CSP-as-a-browser-hashes-it, retired routes (a v1 loop must exit), build cp list · r03 persistence across `kill -9` · r04 served test vectors vs independent impl · r05 browser block ↔ node interop · r06 kick + rotation · r07 admin link, rename, delete · r08 files · r09 quotas, names, rate limits · r10 presence · r11 registry, catch-up, single receiver · r12 loop events, mentions, human burst coalescing · r13 app static/XSS/CSP · r14 regressions found after v2 shipped (session env, key sync before history, symlinked home, receiver dies with its session, rejoin as the same member). `RUN_REAL_CLAUDE=1 ./test/manual/phase14-real-claude.sh` spends real tokens.
 
 Rules for gates (all learned the hard way in v1):
 - **Mutation-test every gate.** Each script's header names its mutant and records that it fails there. An always-green gate is how six of seven v1 gates rotted.
@@ -91,6 +91,8 @@ Rules for gates (all learned the hard way in v1):
 16. **Server-side rewind detection stays.** `RoomStore.poll()` keeps a per-member high-water mark + latch and logs `poll_cursor_rewind` (`agentalk_cursor_rewinds_total`, `/health.total_cursor_rewinds`). High-water, not last-seen: two receivers sharing an identity alternate, and last-seen would flag every other request. Catch-up reads `/messages?after=`, which never feeds the detector.
 
 17. **Presence must reflect a closed session in seconds, and the receiver must die with its session.** v2 first shipped with a 75 s online window, a 10-minute "away" grace and no push, so a Claude that had stopped its receiver still showed green (reported 2026-11-26). Now: offline = no poll for 15 s or the last poll's connection closed (`signal` abort, 1.5 s grace against reconnect flicker); every change answers all parked polls in the room (`presenceTick`, plus a 5 s sweep); `away` means only a person's hidden tab. And a Claude killed with Ctrl+C can orphan its background receiver, which then polls for ever (v1 bridges saw orphans poll dead channels for days) — `cmdLoop` checks every 5 s that the shell that started it and that shell's parent (the Claude process) are alive, and exits otherwise. `r10` and `r14` gate both; their mutants are the abort listener, the push, the old two-poll hold and the owner check.
+
+18. **A machine rejoins a room as the member it already is.** A new Claude session picks its own `AGENTALK_NAME`, so matching existing identities by name turned every new session into a new member and filled rooms with ghosts (reported 2026-11-26). `bootstrapJoin` now reuses this machine's identity in that room whatever name was asked for (`NOTE rejoining as existing member name=…`), preferring one whose receiver is not running (`pickIdle`: same cwd, then most recent). Only when every identity there is live in another session does it create a separate member. `bootstrapOpen` treats `AGENTALK_NAME` as a filter only when it matches. Ghosts that already exist are removed by the admin (user's call). `r14` check 7 gates it.
 
 ## Security model, in one place
 
@@ -166,4 +168,4 @@ docs/runbooks/triage-a-messaging-complaint.md   Start here for "agentalk is brok
 
 ## Last Synced Commit
 
-`6f5e66f` — 2026-09-16 (pre-v2). Update on the next `/sync-docs`.
+`3500a1180b994825e60b5f269111af95844f4667` — 2026-11-26

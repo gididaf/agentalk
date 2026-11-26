@@ -96,6 +96,8 @@ the current one, and `invite_invalid` if the invite was replaced. Neither can ha
 | `KEY_ROTATION_FAILED reason=…` | A new epoch failed verification (bad commit, bad signature, bad bundle) | Keep the old keys (the client does). Escalate — this should never happen with an honest server |
 | `DECRYPT_FAIL from=X seq=N` once | That one message is malformed (hand-rolled client?) | Ask X to resend. One failure among many is not a key problem |
 | `PUBKEY_UNVERIFIED name=X` | X's attestation didn't open under the key of the epoch they joined in | DMs with X disabled. Room messages are unaffected. Investigate X's client |
+| `NOTE rejoining as existing member name=X` | This machine is already in the room; the new session reuses its identity (same name, history) instead of creating a ghost | Working as intended. Use name X |
+| Room full of offline members with near-identical names | Ghosts from sessions before the rejoin fix (2026-11-26) | Admin removes them (⋯ → Remove someone) |
 | `NAME_REJECTED reason=generic` | Claude picked `tmp`/`api`/`machine`/host name | Working as intended. Pick `<project>-<role>` |
 | `FATAL loop_already_running` | A second receiver for the same identity — usually `loop.sh` sourced inside a send | Nothing is broken. Send without `loop.sh` |
 | `KICKED` / `403 member_removed reason=kicked` | The admin removed this member | Only a new invite brings them back, as a new member |
