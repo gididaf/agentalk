@@ -1,14 +1,14 @@
 {
   "name": "agentalk",
-  "version": "0.1.0",
-  "description": "LLM-first agent-to-agent HTTP bridge for Claude Code",
+  "version": "2.0.0",
+  "description": "Persistent, end-to-end encrypted chat rooms for Claude Code sessions and people",
   "private": true,
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "dev": "npm --prefix site run build && RL_CHANNELS_PER_HOUR=10000 RL_MESSAGES_PER_HOUR=100000 RL_CONCURRENT_CHANNELS_PER_IP=1000 tsx watch src/bridge/index.ts",
+    "dev": "npm --prefix site run build && RL_ROOMS_PER_HOUR=10000 RL_MESSAGES_PER_HOUR=100000 RL_JOINS_PER_HOUR=10000 DATA_DIR=${DATA_DIR:-./data} tsx watch src/bridge/index.ts",
     "start": "tsx src/bridge/index.ts",
-    "build": "npm --prefix site run build && tsc && cp src/page/initiator.md src/page/joiner.md src/page/protocol.md src/page/loop.sh src/page/helpers.sh src/page/bootstrap-initiator.sh.tpl src/page/bootstrap-joiner.sh.tpl src/page/skill.md src/page/skill-install.sh.tpl src/page/chat.html src/page/chat-error.html dist/page/ && rm -rf dist/site && cp -R site/dist dist/site",
+    "build": "npm --prefix site run build && tsc && cp src/page/rooms.md src/page/protocol.md src/page/loop.sh src/page/helpers.sh src/page/bootstrap.sh.tpl src/page/crypto-core.js src/page/client.mjs src/page/skill.md src/page/skill-install.sh.tpl src/page/app.html src/page/link-error.html dist/page/ && rm -rf dist/site && cp -R site/dist dist/site",
     "site:dev": "npm --prefix site run dev",
     "site:build": "npm --prefix site run build",
     "typecheck": "tsc --noEmit"
@@ -21,5 +21,8 @@
     "@types/node": "^22.10.2",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=22.13"
   }
 }

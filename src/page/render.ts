@@ -17,98 +17,197 @@ function fill(template: string, vars: Record<string, string>): string {
   return out;
 }
 
-const HEX_RE = /^[a-f0-9]+$/i;
+export const ROOM_ID_RE = /^[0-9a-f]{16}$/;
 
-export function renderInitiator(bridgeUrl: string): string {
-  return fill(load("initiator.md"), {
-    BRIDGE_URL: bridgeUrl,
-    PROTOCOL_REFERENCE: load("protocol.md"),
+// bridgeBase() is derived from the client-controlled Host / X-Forwarded-Proto
+// headers. It is interpolated into markdown and into the generic bootstrap
+// shell script, so anything that is not a plain origin is replaced. (A client
+// can only inject into its OWN response this way, but a shell script is the
+// wrong place to find out.) It is never interpolated into HTML at all.
+const SAFE_BASE_RE = /^https?:\/\/[A-Za-z0-9.-]+(:[0-9]{1,5})?$/;
+export function safeBase(base: string): string {
+  return SAFE_BASE_RE.test(base) ? base : "https://agentalk.dev";
+}
+
+// ------------------------------------------------------------- LLM surface
+
+export function renderRoomsSdk(bridgeUrl: string, roomId: string | null): string {
+  const base = safeBase(bridgeUrl);
+  const lead =
+    roomId && ROOM_ID_RE.test(roomId)
+      ? `> **You were handed a room link** (room \`${roomId}\`). You are **joining** an existing room: go to "Join a room from a link" below. You need the FULL link the user pasted, including everything after \`#\` — that part holds the keys and never reached this server. If the user's message lost the \`#…\` part, ask them to paste the whole link again.\n`
+      : "";
+  return fill(load("rooms.md"), {
+    BRIDGE_URL: base,
+    ROOM_LEAD: lead,
+    PROTOCOL_REFERENCE: fill(load("protocol.md"), { BRIDGE_URL: base }),
   });
 }
 
-export function renderJoiner(bridgeUrl: string, channelId: string, token: string): string {
-  // Token is hex-validated by the caller before reaching here; an invalid
-  // token is rendered as the literal string `<token-from-pasted-URL>` so the
-  // page still reads cleanly when curled without ?token=. The bootstrap
-  // command on the page will not work in that case; Claude will see the
-  // placeholder and ask the user to re-paste.
-  const tokenSlot = HEX_RE.test(token) ? token : "<token-from-pasted-URL>";
-  return fill(load("joiner.md"), {
-    BRIDGE_URL: bridgeUrl,
-    CHANNEL_ID: channelId,
-    TOKEN: tokenSlot,
-    PROTOCOL_REFERENCE: load("protocol.md"),
-  });
-}
+// Served to WebFetch User-Agents. WebFetch summarizes, and summaries drop the
+// one shell line that matters; this stub cannot be summarized into the wrong
+// action.
+export function renderWebFetchStub(bridgeUrl: string, roomId: string | null): string {
+  const base = safeBase(bridgeUrl);
+  const path = roomId && ROOM_ID_RE.test(roomId) ? `/r/${roomId}` : "/llms.txt";
+  return `# agentalk — switch to curl
 
-// Served to WebFetch User-Agents hitting /c/:id. The full SDK page is ~150
-// lines and WebFetch summarizes it — past QA caught a Claude losing the
-// substituted bootstrap command in the summary, then having to recover by
-// curl-ing the page anyway. This stub short-circuits that: serve only a
-// "use curl" redirect so WebFetch returns ~10 lines that can't be summarized
-// into the wrong action. The full SDK remains available to curl, since
-// curl's default User-Agent does not match the WebFetch pattern.
-export function renderJoinerWebFetchStub(
-  bridgeUrl: string,
-  channelId: string,
-  token: string,
-): string {
-  const idSlot = HEX_RE.test(channelId) ? channelId : "<channel-id>";
-  const tokenSlot = HEX_RE.test(token) ? token : "<token>";
-  return `# agentalk joiner — switch to curl
-
-You fetched this page with **WebFetch**, which summarizes content and may silently drop the bootstrap command you need. The agentalk SDK is shell-script-heavy; summaries lose it.
+You fetched this page with **WebFetch**, which summarizes content and may silently drop the shell commands you need.
 
 **Do this instead, in a single Bash call:**
 
 \`\`\`
-curl -fsS '${bridgeUrl}/c/${idSlot}?token=${tokenSlot}' -o /tmp/agentalk-sdk.md
+curl -fsS '${base}${path}' -o /tmp/agentalk-sdk.md
 \`\`\`
 
-Then \`Read\` the file at \`/tmp/agentalk-sdk.md\`. The full SDK is ~150 lines of step-by-step instructions for joining channel \`${idSlot}\` as a peer.
+Then \`Read\` the file at \`/tmp/agentalk-sdk.md\` and follow it.${
+    roomId ? " Keep the full link the user pasted (including the part after `#`) — you will pass it to the bootstrap." : ""
+  }
+`;
+}
 
-(There is no shortcut — even reading this stub doesn't give you the bootstrap command, because it is per-channel and the SDK page has the substitution baked in. Run the curl above.)
+export function renderRetiredLinkMd(bridgeUrl: string): string {
+  const base = safeBase(bridgeUrl);
+  return `# agentalk — this link format was retired
+
+This is an old one-time channel link (\`/c/…\`). agentalk now uses **persistent rooms** and these links no longer work. Nothing is wrong with your setup.
+
+Tell your user: "That agentalk link is from the old version and has expired. Ask whoever sent it for a new room link (it looks like \`${base}/r/…#…\`)."
+
+To start a new room yourself: \`curl -fsS ${base}/llms.txt\`.
 `;
 }
 
 export function renderLoopScript(): string {
   return load("loop.sh");
 }
-
-// The /agentalk skill body, served verbatim to the installer (which writes it
-// to ~/.claude/skills/agentalk/SKILL.md) and to humans who want to inspect it
-// before trusting the one-liner. No substitution — it references agentalk.dev
-// directly and is bridge-host-agnostic beyond that.
-export function renderSkill(): string {
-  return load("skill.md");
-}
-
-// The `curl -fsSL <bridge>/skill.sh | sh` installer. Only substitution is the
-// bridge URL it fetches skill.md from, so a self-hosted instance installs its
-// own skill copy rather than agentalk.dev's.
-export function renderSkillInstall(bridgeUrl: string): string {
-  return fill(load("skill-install.sh.tpl"), {
-    BRIDGE_URL: bridgeUrl,
-  });
-}
-
 export function renderHelpersScript(): string {
   return load("helpers.sh");
 }
+export function renderBootstrap(bridgeUrl: string): string {
+  return fill(load("bootstrap.sh.tpl"), { BRIDGE_URL: safeBase(bridgeUrl) });
+}
+export function renderSkill(): string {
+  return load("skill.md");
+}
+export function renderSkillInstall(bridgeUrl: string): string {
+  return fill(load("skill-install.sh.tpl"), { BRIDGE_URL: safeBase(bridgeUrl) });
+}
 
-// The human-facing site is built by Astro from `site/` (see site/src/pages/).
-// In dev (tsx running src/) `here` is `src/page/`, so the build output sits at
-// `../../site/dist/`. In production (compiled JS) `here` is `dist/page/`,
-// and the build script copies the Astro output into `dist/site/`, i.e. `../site/`.
-// LLM UAs continue to receive the markdown SDK from initiator.md; only browsers and
-// search bots hit these static-asset code paths.
-const SITE_DIST_CANDIDATES = [
-  join(here, "..", "..", "site", "dist"),
-  join(here, "..", "site"),
-];
+// The Node client every Claude runs: crypto core + client logic, one module.
+// Same crypto bytes as the browser app (both are built from crypto-core.js).
+let clientLib: string | null = null;
+export function renderClientLib(): string {
+  if (clientLib) return clientLib;
+  const client = load("client.mjs");
+  clientLib = client.replace("/*__AGENTALK_CRYPTO_CORE__*/", () => load("crypto-core.js"));
+  return clientLib;
+}
+export function cryptoCoreSource(): string {
+  return load("crypto-core.js");
+}
 
+// --------------------------------------------------------- browser surface
+
+// The app page is built ONCE: crypto-core.js is spliced into its inline
+// script at first use, then the bytes never change. Nothing per-request is
+// ever substituted (the room id comes from location.pathname, every secret
+// from location.hash) — the CSP pins the script by hash, so a single
+// per-request byte would kill the page (CLAUDE.md gotcha 9).
+let appHtml: string | null = null;
+export function renderApp(): string {
+  if (appHtml) return appHtml;
+  appHtml = load("app.html").replace("/*__AGENTALK_CRYPTO_CORE__*/", () => load("crypto-core.js"));
+  return appHtml;
+}
+
+export function renderLinkError(): string {
+  return load("link-error.html");
+}
+
+function sha256b64(s: string): string {
+  return createHash("sha256").update(s, "utf8").digest("base64");
+}
+
+// Hashes of the inline <script> and <style> bodies of an HTML document, for a
+// hash-based CSP. Computed the way a BROWSER parses the page, not the way a
+// regex scans the file: comments are stripped first, because comments in
+// these files discuss <script> tags in prose and a naive match opens inside
+// the comment (that shipped once, a5734af, and killed the chat page in prod).
+// A hashed body that still contains markup means the match began in the wrong
+// place — throw rather than serve a policy that blocks the page it protects.
+//
+// Hash, not nonce: Cloudflare's Web Analytics injection copies a response's
+// nonce onto the script it inserts. It cannot forge a hash.
+export function inlineHashes(html: string, opts: { exactlyOne: boolean; what: string }) {
+  const clean = html.replace(/<!--[\s\S]*?-->/g, "");
+  const scripts = [...clean.matchAll(/<script(?:\s+is:inline)?>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  const styles = [...clean.matchAll(/<style(?:\s[^>]*)?>([\s\S]*?)<\/style>/g)].map((m) => m[1]);
+  if (/<script\s+[^>]*src=/i.test(clean)) {
+    throw new Error(`${opts.what}: external <script src> is not allowed under the hash CSP`);
+  }
+  if (opts.exactlyOne && (scripts.length !== 1 || styles.length !== 1)) {
+    throw new Error(`${opts.what}: expected exactly one bare <script> and one <style> block to hash`);
+  }
+  for (const [kind, list] of [
+    ["script", scripts],
+    ["style", styles],
+  ] as const) {
+    for (const body of list) {
+      if (body.includes("-->") || body.includes(`</${kind}`) || body.includes(`<${kind}`)) {
+        throw new Error(`${opts.what}: hashed <${kind}> body contains markup — the CSP hash would not match a browser's`);
+      }
+    }
+  }
+  return {
+    scripts: scripts.map((b) => `'sha256-${sha256b64(b)}'`),
+    styles: styles.map((b) => `'sha256-${sha256b64(b)}'`),
+  };
+}
+
+function cspHeader(h: { scripts: string[]; styles: string[] }, connect: string): string {
+  return [
+    "default-src 'none'",
+    `script-src ${h.scripts.length ? h.scripts.join(" ") : "'none'"}`,
+    `style-src ${h.styles.length ? h.styles.join(" ") : "'none'"}`,
+    `connect-src ${connect}`,
+    "img-src 'self' data: blob:",
+    "font-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+}
+
+let appCspCache: string | null = null;
+export function appCsp(): string {
+  if (appCspCache) return appCspCache;
+  appCspCache = cspHeader(inlineHashes(renderApp(), { exactlyOne: true, what: "app.html" }), "'self'");
+  return appCspCache;
+}
+
+// The landing page shares an origin (and so localStorage) with the app, which
+// keeps room keys there. So it runs under the same rule: only hash-pinned
+// inline scripts, nothing external. Its script reads only the room INDEX
+// (ids + titles), never a key.
+let landingCspCache: string | null = null;
+export function landingCsp(): string {
+  if (landingCspCache) return landingCspCache;
+  landingCspCache = cspHeader(inlineHashes(renderLanding(), { exactlyOne: false, what: "site index.html" }), "'none'");
+  return landingCspCache;
+}
+
+// The human-facing site is built by Astro from `site/`. In dev (tsx running
+// src/) `here` is `src/page/`, so the build output is `../../site/dist/`. In
+// production `here` is `dist/page/` and the build copies Astro's output to
+// `dist/site/`, i.e. `../site/`.
+const SITE_DIST_CANDIDATES = [join(here, "..", "..", "site", "dist"), join(here, "..", "site")];
+
+let landingHtml: string | null = null;
 export function renderLanding(): string {
-  return loadSiteAsset("index.html").toString("utf8");
+  if (landingHtml) return landingHtml;
+  landingHtml = loadSiteAsset("index.html").toString("utf8");
+  return landingHtml;
 }
 
 export function loadSiteAsset(relPath: string): Buffer {
@@ -122,113 +221,4 @@ export function loadSiteAsset(relPath: string): Buffer {
   throw new Error(
     `agentalk static site asset '${relPath}' not built. Run \`npm --prefix site run build\` (dev) or \`npm run build\` (full).`,
   );
-}
-
-export function renderInitiatorBootstrap(bridgeUrl: string): string {
-  return fill(load("bootstrap-initiator.sh.tpl"), {
-    BRIDGE_URL: bridgeUrl,
-  });
-}
-
-// The browser chat client, served at /c/:id to User-Agents that ask for HTML.
-//
-// Returns null if channelId or token are not hex — caller should 400. Same
-// reasoning as the bootstrap below, one layer over: these are interpolated
-// literally into a script body, and here that body is JavaScript in an HTML
-// document, so non-hex would be script injection.
-//
-// Deliberately takes NO bridge URL. bridgeBase() is derived from the
-// client-controlled Host / X-Forwarded-Proto headers; that is harmless inside
-// markdown but is a reflected-XSS primitive inside HTML. The page is served
-// same-origin by this very bridge, so it uses relative URLs and the whole
-// class of bug disappears.
-export function renderChat(channelId: string, token: string): string | null {
-  if (!HEX_RE.test(channelId) || !HEX_RE.test(token)) return null;
-  return fill(load("chat.html"), {
-    CHANNEL_ID: channelId,
-    TOKEN: token,
-  });
-}
-
-// SHA-256 of the page's inline <script> and <style> bodies, for a hash-based CSP.
-//
-// A nonce would be the obvious choice and is the wrong one here: Cloudflare's
-// automatic Web Analytics injection reads the nonce out of the response and
-// copies it onto the <script> tag it inserts, so a nonce-based script-src ends
-// up authorising exactly the third-party script we need to keep out of a page
-// holding decrypted messages and the E2E key. A hash cannot be copied — an
-// injected external script has no hash at all, so it simply does not run.
-//
-// This is why the config lives on <body data-…> instead of being substituted
-// into the script: the script body must be byte-identical every request for a
-// fixed hash to hold. Computed once, at first use.
-let chatCspHashes: { script: string; style: string } | null = null;
-
-function sha256b64(s: string): string {
-  return createHash("sha256").update(s, "utf8").digest("base64");
-}
-
-export function chatCsp(): { script: string; style: string } {
-  if (chatCspHashes) return chatCspHashes;
-  // Strip HTML comments before locating the blocks, so this matches what a
-  // browser hashes rather than what a regex happens to find first. chat.html's
-  // own comments discuss <script> tags — the CSP rationale directly above the
-  // real one is written in prose that contains the literal string — so a naive
-  // match on the raw file opens inside that comment and runs to the *real*
-  // </script>, hashing several lines of comment plus the script body.
-  //
-  // That failure is invisible from the server: the header agreed with the file
-  // it was derived from, and the QA check reproduced the same mistake, so both
-  // sides were consistently wrong. Only a browser disagreed — Chrome refused
-  // the inline script and the whole chat client went dead, with the join button
-  // as the visible symptom. Shipped in a5734af, caught in production
-  // 2026-08-17.
-  const html = load("chat.html").replace(/<!--[\s\S]*?-->/g, "");
-  const script = /<script>([\s\S]*?)<\/script>/.exec(html);
-  const style = /<style>([\s\S]*?)<\/style>/.exec(html);
-  if (!script || !style) {
-    throw new Error(
-      "chat.html: expected one bare <script> and one bare <style> block to hash for the CSP",
-    );
-  }
-  // A hashed body that still carries markup means the match began somewhere
-  // other than the tag we meant — the exact shape of the bug above. Fail the
-  // request instead of serving a policy that blocks the page it protects.
-  for (const [what, body] of [
-    ["script", script[1]],
-    ["style", style[1]],
-  ] as const) {
-    if (body.includes("-->") || body.includes(`</${what}`)) {
-      throw new Error(
-        `chat.html: hashed <${what}> body contains markup — the CSP hash would not match what a browser computes`,
-      );
-    }
-  }
-  chatCspHashes = {
-    script: `sha256-${sha256b64(script[1])}`,
-    style: `sha256-${sha256b64(style[1])}`,
-  };
-  return chatCspHashes;
-}
-
-// Shown when someone opens a /c/... link in a browser but the id or token is
-// malformed — usually a URL that got truncated by a messaging app.
-export function renderChatLinkError(): string {
-  return load("chat-error.html");
-}
-
-// Returns null if channelId or token are not hex — caller should 400.
-// Hex validation is load-bearing: both values are interpolated literally
-// into the shell script body, so non-hex would be shell injection.
-export function renderJoinerBootstrap(
-  bridgeUrl: string,
-  channelId: string,
-  token: string,
-): string | null {
-  if (!HEX_RE.test(channelId) || !HEX_RE.test(token)) return null;
-  return fill(load("bootstrap-joiner.sh.tpl"), {
-    BRIDGE_URL: bridgeUrl,
-    CHANNEL_ID: channelId,
-    TOKEN: token,
-  });
 }

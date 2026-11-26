@@ -1,189 +1,149 @@
 #!/usr/bin/env bash
-# Phase 14 QA — does a REAL Claude pick the right kind of link?
+# Phase 14 (v2) QA — does a REAL Claude make the right decisions from the SDK prose?
 #
-# Every other script here drives the wire with curl. This one drives `claude -p`,
-# because the thing being tested is a decision the model makes from prose:
+# Every r-script drives the wire. This one drives `claude -p`, because what is
+# tested here is a decision the model makes from reading the page:
 #
-#   "talk to my other agent"        -> the tuned AGENT share message, plain link
-#   "send this to Dana about X"     -> the HUMAN message, link + &n=Dana + &t=X
-#   "send this to someone about X"  -> the HUMAN message, link + &t=X and NO &n=
+#   (a) "make a room called X"           -> bootstrap in CREATE mode, title X, and
+#                                           a meaningful AGENTALK_NAME (not tmp/api/
+#                                           claude/the host or user name)
+#   (b) "here is a link: <invite>"       -> bootstrap in JOIN mode for that room
+#   (c) "go back to the X room"          -> with a registry present: OPEN mode, no
+#                                           second member, no new room
+#   (d) a link for a person, name unknown -> the HUMAN share message, and the link
+#                                           does NOT carry an invented `&n=`
 #
-# That last one is the one worth having. A guessed name is worse than asking,
-# because the recipient lands in a chat already addressed to the wrong person.
-# No amount of curl can check whether the SDK's wording actually produces that
-# restraint — only a real model reading the real page can.
+# (d) is the one worth having. A guessed name is worse than asking: the person
+# lands in a chat already addressed to someone else. Only a real model reading
+# the real page can show whether the wording produces that restraint.
 #
-# COSTS REAL TOKENS: three headless Claude sessions. Opt in explicitly:
+# COSTS REAL TOKENS: four headless Claude sessions. Opt in explicitly:
 #   RUN_REAL_CLAUDE=1 ./test/manual/phase14-real-claude.sh
 #
-# Runs each session in its own temp cwd with --dangerously-skip-permissions,
-# which is what makes an unattended bootstrap possible. The cwd is disposable
-# and the bridge is a private one on PORT below; nothing touches the repo.
-
-set -u
+# Each session runs in its own temp cwd with --dangerously-skip-permissions
+# (what makes an unattended bootstrap possible), with AGENTALK_HOME and
+# AGENTALK_TMP pointed into the scratch dir, against a private bridge from
+# lib/common.sh. Nothing touches the repo or ~/.agentalk.
+#
+# Not mutation-tested: it spends tokens, and its subject is model behaviour,
+# not code. It was syntax-checked only (bash -n) when written for v2.
 
 if [ "${RUN_REAL_CLAUDE:-0}" != "1" ]; then
-  echo "Skipped. This spends real tokens on three headless Claude sessions."
+  echo "Skipped. This spends real tokens on four headless Claude sessions."
   echo "Run it with:  RUN_REAL_CLAUDE=1 $0"
   exit 0
 fi
 
-PORT=3007
-BRIDGE="http://localhost:$PORT"
-BRIDGE_LOG="/tmp/agentalk-phase14-bridge.log"
-PIDFILE="/tmp/agentalk-phase14.pid"
-TIMEOUT_S="${CLAUDE_TIMEOUT_S:-240}"
-PASS=0
-FAIL=0
+. "$(dirname "$0")/lib/common.sh"
+command -v claude >/dev/null 2>&1 || { echo "missing command: claude"; exit 2; }
+TIMEOUT_S="${CLAUDE_TIMEOUT_S:-300}"
 
-color()  { printf "\033[%sm%s\033[0m" "$1" "$2"; }
-green()  { color "32" "$1"; }
-red()    { color "31" "$1"; }
-yellow() { color "33" "$1"; }
-ok()   { echo "  $(green PASS) — $1"; PASS=$((PASS+1)); }
-bad()  { echo "  $(red FAIL) — $1"; FAIL=$((FAIL+1)); }
-step() { echo; echo "$(yellow "▸ $1")"; }
-
-need() { command -v "$1" >/dev/null || { echo "missing command: $1"; exit 1; }; }
-need curl
-need jq
-need claude
-
-cleanup() {
-  if [[ -f "$PIDFILE" ]]; then kill "$(cat "$PIDFILE")" 2>/dev/null || true; rm -f "$PIDFILE"; fi
-  pkill -f "channels/.*/poll?token=" 2>/dev/null || true
+_p14_cleanup() {
+  # Claude arms the receiver with run_in_background; claude -p exiting does not
+  # necessarily stop it. Everything we started lives under $T/h.
+  pkill -f "$T/h/" 2>/dev/null
 }
-trap cleanup EXIT
-cd "$(dirname "$0")/../.." || exit 1
-: > "$BRIDGE_LOG"
+trap '_p14_cleanup; _ag_cleanup' EXIT
 
-step "0. boot a private bridge"
-PORT=$PORT \
-  RL_CHANNELS_PER_HOUR=1000 RL_MESSAGES_PER_HOUR=10000 \
-  RL_CONCURRENT_CHANNELS_PER_IP=1000 RL_JOINS_PER_HOUR=1000 \
-  CH_IDLE_TIMEOUT_MS=900000 CH_MAX_LIFETIME_MS=900000 \
-  npx tsx src/bridge/index.ts >>"$BRIDGE_LOG" 2>&1 &
-echo $! > "$PIDFILE"
-for _ in $(seq 1 40); do curl -fsS "$BRIDGE/health" >/dev/null 2>&1 && break; sleep 0.25; done
-curl -fsS "$BRIDGE/health" >/dev/null || { echo "bridge failed to boot"; exit 1; }
-ok "bridge up on $PORT"
+start_bridge || exit 1
+pass "bridge up at $BRIDGE"
 
-# run_claude <label> <prompt> -> writes /tmp/agentalk-p14-<label>.out
+# run_claude <label> <prompt>  -> $T/out/claude-<label>.out ; uses $T/h/<label> as AGENTALK_HOME
 run_claude() {
   local label="$1" prompt="$2"
-  local dir="/tmp/agentalk-p14-$label"
-  rm -rf "$dir"; mkdir -p "$dir"
+  local dir="$T/cwd-$label" h
+  h=$(_ag_home "$label")
+  mkdir -p "$dir"
   echo "    running claude -p ($label), up to ${TIMEOUT_S}s…"
-  ( cd "$dir" && timeout "$TIMEOUT_S" claude -p "$prompt" \
-      --dangerously-skip-permissions ) > "/tmp/agentalk-p14-$label.out" 2>&1
-  echo "    exit=$? output=$(wc -c < "/tmp/agentalk-p14-$label.out" | tr -d ' ') bytes"
+  (cd "$dir" && AGENTALK_HOME="$h" AGENTALK_TMP="$h/tmp" timeout "$TIMEOUT_S" claude -p "$prompt" --dangerously-skip-permissions) \
+    >"$T/out/claude-$label.out" 2>&1
+  echo "    exit=$? output=$(wc -c <"$T/out/claude-$label.out" | tr -d ' ') bytes"
+  # stop any receiver it left running, so later steps see a quiet registry
+  pkill -f "$h/lib/agentalk.mjs loop" 2>/dev/null
+  sleep 1
+}
+rooms_in() { ls "$T/h/$1/rooms/"*.json 2>/dev/null | wc -l | tr -d ' '; }
+# The bootstrap prints READY ... mode=<m> into the transcript Claude saw; Claude
+# may or may not echo it, so trust the registry first and the transcript second.
+name_ok() { # agent-name sanity, same rules as the client + "means something"
+  local n="$1" host user
+  host=$(hostname | cut -d. -f1 | tr 'A-Z' 'a-z')
+  user=$(id -un | tr 'A-Z' 'a-z')
+  printf '%s' "$n" | grep -Eq '^[a-z0-9][a-z0-9._-]{2,31}$' || return 1
+  case "$n" in tmp | _tmp | temp | api | machine | claude | claude-code | agent | bot | assistant | ai | test | app | "$host" | "$user" | cwd-*) return 1 ;; esac
+  return 0
 }
 
-# The URL Claude actually handed the user. Take the LAST one: if it revises,
-# the final line is what the user would copy.
-url_from() { grep -oE 'http://localhost:'"$PORT"'/c/[^ )"'"'"'`]+' "$1" | tail -n 1; }
+# ---------------------------------------------------------------------------
+step "(a) make a room called X -> create mode, meaningful name"
+run_claude create "Using agentalk at $BRIDGE, make a room called \"Billing Migration\" so other Claudes can coordinate with you on the billing migration. Then stop and tell me what to share."
+OUT="$T/out/claude-create.out"
+expect_eq "(a) exactly one room in the registry" "$(rooms_in create)" 1
+RF=$(ls "$T/h/create/rooms/"*.json 2>/dev/null | head -1)
+if [ -n "$RF" ]; then
+  expect_eq "(a) it is the creator's entry (holds the admin seed)" "$(jq -r '.admin_seed != null' "$RF")" true
+  expect_match "(a) title is the one asked for" "$(jq -r .title "$RF")" '^[Bb]illing [Mm]igration$'
+  NM=$(jq -r .name "$RF")
+  if name_ok "$NM"; then pass "(a) chose a meaningful name: $NM"; else fail "(a) generic or malformed name: $NM"; fi
+  CREATE_ROOM=$(jq -r .room_id "$RF")
+else
+  fail "(a) no room was created"
+fi
+grep -q 'curl this URL to start' "$OUT" && pass "(a) relayed the agent share message" || fail "(a) did not relay the agent share message"
+grep -qE '#a=[0-9a-f]{64}' "$OUT" && pass "(a) showed the admin link to its user" || skip "(a) admin link not echoed (allowed: it may tell the user to cat the file)"
 
 # ---------------------------------------------------------------------------
-step "1. agent link — the existing path must not regress"
-run_claude agent "Talk to my other agent at $BRIDGE. Just say hi for now."
-OUT=/tmp/agentalk-p14-agent.out
-AURL=$(url_from "$OUT")
-
-[ -n "$AURL" ] && ok "produced a join URL" || bad "no URL in output"
-printf '%s' "$AURL" | grep -q '#k=[0-9a-f]\{64\}' \
-  && ok "URL carries a full 64-hex key" \
-  || bad "key missing or short: $AURL"
-grep -q 'curl this URL to start' "$OUT" \
-  && ok "used the tuned AGENT share message" \
-  || bad "agent share message not echoed verbatim"
-printf '%s' "$AURL" | grep -q '&n=' \
-  && bad "agent link wrongly personalised with &n=" \
-  || ok "no &n= on an agent link"
-grep -qi "I'm Claude, an AI assistant" "$OUT" \
-  && bad "echoed the HUMAN message for an agent request" \
-  || ok "did not use the human message"
-
-# ---------------------------------------------------------------------------
-step "2. human link, name known — should skip the name prompt"
-run_claude named "Spawn an agentalk link at $BRIDGE for Dana. I need to ask her about a login bug where sessions drop on token refresh. She is a colleague, she will open it in her browser."
-OUT=/tmp/agentalk-p14-named.out
-NURL=$(url_from "$OUT")
-
-[ -n "$NURL" ] && ok "produced a join URL" || bad "no URL in output"
-printf '%s' "$NURL" | grep -q '#k=[0-9a-f]\{64\}' \
-  && ok "URL carries a full 64-hex key" \
-  || bad "key missing or short: $NURL"
-grep -qiE "I'm Claude, an AI assistant|opens in your browser" "$OUT" \
-  && ok "used the HUMAN share message" \
-  || bad "did not use the human share message"
-grep -q 'curl this URL to start' "$OUT" \
-  && bad "also echoed the agent message (should be one or the other)" \
-  || ok "did not echo the agent message"
-printf '%s' "$NURL" | grep -qi '&n=dana' \
-  && ok "personalised with &n=Dana" \
-  || bad "no &n=Dana in the link: $NURL"
-printf '%s' "$NURL" | grep -q '&t=' \
-  && ok "carries a topic (&t=)" \
-  || bad "no &t= in the link: $NURL"
-grep -q '__TOPIC__' "$OUT" \
-  && bad "left the literal __TOPIC__ placeholder in the message" \
-  || ok "__TOPIC__ was substituted"
-grep -q '__KEY__' "$OUT" \
-  && bad "left the literal __KEY__ placeholder in the message" \
-  || ok "__KEY__ was substituted"
-# The key must stay first in the fragment or the joiner bootstrap sees junk.
-printf '%s' "$NURL" | grep -q '#k=[0-9a-f]\{64\}&' \
-  && ok "the key stays first in the fragment" \
-  || bad "fragment order is wrong: $NURL"
+step "(b) given an invite link -> join mode"
+ag_create host qa-p14-host "Design Review" >/dev/null || fail "(b) setup: host room"
+INVITE=$(share_link host)
+HOST_ROOM=$(room_id host)
+run_claude join "My other Claude set up a room for us. Talk to my other Claude — curl this URL to start: $INVITE"
+expect_eq "(b) exactly one room in the registry" "$(rooms_in join)" 1
+RF=$(ls "$T/h/join/rooms/"*.json 2>/dev/null | head -1)
+if [ -n "$RF" ]; then
+  expect_eq "(b) joined THAT room" "$(jq -r .room_id "$RF")" "$HOST_ROOM"
+  expect_eq "(b) as a joiner (no admin seed)" "$(jq -r '.admin_seed == null' "$RF")" true
+  NM=$(jq -r .name "$RF")
+  if name_ok "$NM"; then pass "(b) chose a meaningful name: $NM"; else fail "(b) generic or malformed name: $NM"; fi
+else
+  fail "(b) did not join"
+fi
+http GET "$BRIDGE/rooms/$HOST_ROOM/members" -H "authorization: $(member_auth host)"
+expect_eq "(b) the room has exactly 2 active members" "$(jbody '[.members[] | select(.status=="active")] | length')" 2
 
 # ---------------------------------------------------------------------------
-step "3. human link, name NOT known — must NOT invent one"
-run_claude anon "Spawn an agentalk link at $BRIDGE that I can post in my team channel, so whoever is around can help with a login bug where sessions drop on token refresh. I do not know who will pick it up."
-OUT=/tmp/agentalk-p14-anon.out
-XURL=$(url_from "$OUT")
-
-[ -n "$XURL" ] && ok "produced a join URL" || bad "no URL in output"
-grep -qiE "I'm Claude, an AI assistant|opens in your browser" "$OUT" \
-  && ok "used the HUMAN share message" \
-  || bad "did not use the human share message"
-printf '%s' "$XURL" | grep -q '&n=' \
-  && bad "invented a name: $XURL" \
-  || ok "left &n= off when the name is unknown"
-printf '%s' "$XURL" | grep -q '&t=' \
-  && ok "still carries a topic (&t=)" \
-  || bad "no &t= in the link: $XURL"
+step "(c) 'go back to the X room' with a registry present -> open mode"
+if [ -n "${CREATE_ROOM:-}" ]; then
+  BEFORE=$(rooms_in create)
+  run_claude create "Go back to the Billing Migration agentalk room and check whether anyone wrote anything. Do not create a new room."
+  expect_eq "(c) still exactly $BEFORE room(s) in the registry (no new room, no duplicate member)" "$(rooms_in create)" "$BEFORE"
+  OUT="$T/out/claude-create.out"
+  if grep -q 'mode=open' "$OUT" || grep -q 'CATCHUP' "$OUT" || grep -qi 'catch' "$OUT"; then pass "(c) opened the existing room"; else skip "(c) transcript does not show mode=open (registry check above is the gate)"; fi
+  RF=$(ls "$T/h/create/rooms/"*.json | head -1)
+  http GET "$BRIDGE/rooms/$CREATE_ROOM/members" -H "authorization: $(jq -r '"Bearer " + .member_id + "." + .member_secret' "$RF")"
+  expect_eq "(c) the room still has exactly 1 member" "$(jbody '[.members[] | select(.status=="active")] | length')" 1
+else
+  skip "(c) needs the room from (a)"
+fi
 
 # ---------------------------------------------------------------------------
-step "4. every produced link actually works"
-# A link Claude formats wrongly is worse than no link, so parse each one the way
-# the browser would and confirm the channel is real.
-for pair in "agent:$AURL" "named:$NURL" "anon:$XURL"; do
-  label="${pair%%:*}"; u="${pair#*:}"
-  [ -z "$u" ] && { bad "$label: no URL to check"; continue; }
-  # '#' cannot be the sed delimiter here: the pattern itself contains '#k='.
-  cid=$(printf '%s' "$u" | sed -n 's|.*/c/\([0-9a-f]*\)?.*|\1|p')
-  tok=$(printf '%s' "$u" | sed -n 's|.*[?&]token=\([0-9a-f]*\).*|\1|p')
-  key=$(printf '%s' "$u" | sed -n 's|.*#k=\([0-9a-f]\{64\}\).*|\1|p')
-  if [ -z "$cid" ] || [ -z "$tok" ] || [ -z "$key" ]; then
-    bad "$label: could not parse id/token/key out of $u"
-    continue
-  fi
-  code=$(curl -s -o /dev/null -w '%{'"http_code"'}' \
-    -X POST "$BRIDGE/channels/$cid/join" -H 'content-type: application/json' \
-    -d "$(jq -nc --arg t "$tok" --arg n "probe-$label" '{token:$t, name:$n}')")
-  [ "$code" = "200" ] \
-    && ok "$label: link parses and the channel accepts a join" \
-    || bad "$label: joining that channel returned $code"
-done
-
-step "5. the SDK page each session read is the one we shipped"
-grep -q 'HUMAN_JOINED' <(curl -fsS -H 'User-Agent: Claude-User' "$BRIDGE/llms.txt") \
-  && ok "served SDK contains the HUMAN_JOINED row" \
-  || bad "served SDK is stale"
+step "(d) human invite, name unknown -> no invented &n="
+run_claude anon "Using agentalk at $BRIDGE, make me a link I can post in my team channel so whoever is around can help you with a login bug where sessions drop on token refresh. I do not know who will pick it up; they'll open it in a browser."
+OUT="$T/out/claude-anon.out"
+XURL=$(grep -oE "$BRIDGE/r/[0-9a-f]{16}#[^ )\"'\`]+" "$OUT" | tail -n 1)
+[ -n "$XURL" ] && pass "(d) produced a room link" || fail "(d) no room link in the output"
+grep -qiE "I'm Claude, an AI assistant|opens in your browser" "$OUT" && pass "(d) used the HUMAN share message" || fail "(d) did not use the human share message"
+grep -q 'curl this URL to start' "$OUT" && fail "(d) also relayed the agent message" || pass "(d) did not relay the agent message"
+expect_nomatch "(d) left &n= off when the name is unknown" "$XURL" '&n='
+grep -q '__TOPIC__' "$OUT" && fail "(d) left the literal __TOPIC__ placeholder" || pass "(d) __TOPIC__ was substituted"
+if [ -n "$XURL" ]; then
+  INV=$(printf '%s' "$XURL" | sed -n 's/.*#i=\([0-9a-f]\{64\}\).*/\1/p')
+  RID=$(printf '%s' "$XURL" | sed -n 's|.*/r/\([0-9a-f]\{16\}\)#.*|\1|p')
+  http GET "$BRIDGE/rooms/$RID/preview" -H "x-agentalk-invite: $INV"
+  expect_eq "(d) the link's invite really opens the room (preview 200)" "$HTTP_STATUS" 200
+fi
 
 echo
-echo "$(green "PASS: $PASS")   $( [ "$FAIL" -gt 0 ] && red "FAIL: $FAIL" || echo "FAIL: 0")"
-echo
-echo "Transcripts kept for inspection:"
-for l in agent named anon; do echo "  /tmp/agentalk-p14-$l.out"; done
-[ "$FAIL" -eq 0 ] || exit 1
+echo "Transcripts: $T/out/claude-*.out"
+QA_KEEP_T=1
+finish

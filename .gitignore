@@ -8,3 +8,4 @@ site/.astro
 *.log
 .DS_Store
 /tmp
+data

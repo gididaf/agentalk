@@ -1,0 +1,2191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- Room secrets live in the URL fragment. no-referrer keeps any outbound
+     request from carrying the page URL; the fragment is also wiped from the
+     address bar as soon as the page has read it. -->
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<title>agentalk</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<!-- One bare style block and one bare script block, nothing else: the CSP
+     pins both by SHA-256 (appCsp() in render.ts). No inline handlers, no
+     style attributes, nothing substituted per request. -->
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #fbfbfa;
+    --fg: #1a1a19;
+    --dim: #6b6b68;
+    --line: #e3e3e0;
+    --side: #f1f1ee;
+    --hover: rgba(0,0,0,.05);
+    --sel: #2f6f4e;
+    --sel-fg: #ffffff;
+    --card: #ffffff;
+    --code-bg: #f2f2ef;
+    --accent: #2f6f4e;
+    --accent-fg: #ffffff;
+    --mention-bg: #fff5d6;
+    --mention-line: #d9a520;
+    --danger: #b4453a;
+    --warn-bg: #fff1e0;
+    --warn-fg: #8a4b00;
+    --online: #2f9e5e;
+    --away: #d9a520;
+    --offline: #b0b0ac;
+    --at: #e6efe9;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #191918;
+      --fg: #ececea;
+      --dim: #9a9a95;
+      --line: #333331;
+      --side: #121211;
+      --hover: rgba(255,255,255,.06);
+      --sel: #3d8a63;
+      --sel-fg: #ffffff;
+      --card: #232321;
+      --code-bg: #101010;
+      --accent: #3d8a63;
+      --accent-fg: #ffffff;
+      --mention-bg: #3a3118;
+      --mention-line: #d9a520;
+      --danger: #e0786c;
+      --warn-bg: #3a2a14;
+      --warn-fg: #f0c48a;
+      --online: #4cc27f;
+      --away: #d9a520;
+      --offline: #6b6b68;
+      --at: #24382d;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-text-size-adjust: 100%;
+  }
+  button, input, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  /* ---- card screens (create / join / errors) ---- */
+  .screen { min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 1.5rem 1rem; }
+  .card { width: 100%; max-width: 30rem; }
+  .card .brandline { display: block; margin-bottom: 1.4rem; font-weight: 600; color: var(--fg); text-decoration: none; }
+  .card h1 { font-size: 1.35rem; margin: 0 0 .4rem; line-height: 1.3; overflow-wrap: anywhere; }
+  .card p { margin: 0 0 1rem; color: var(--dim); overflow-wrap: anywhere; }
+  .card label { display: block; font-size: .88rem; font-weight: 600; margin: 0 0 .3rem; }
+  .card .help { font-size: .8rem; color: var(--dim); margin: -.45rem 0 .8rem; }
+  .card input[type=text] {
+    width: 100%; border: 1px solid var(--line); border-radius: 10px; padding: .6rem .7rem;
+    background: var(--card); font-size: 16px; margin-bottom: .8rem;
+  }
+  .go {
+    width: 100%; border: 0; border-radius: 10px; padding: .7rem; background: var(--accent);
+    color: var(--accent-fg); font-size: 1rem; font-weight: 600;
+  }
+  .go:disabled { opacity: .45; cursor: default; }
+  .err { color: var(--danger); font-size: .88rem; min-height: 1.3em; margin-top: .5rem; overflow-wrap: anywhere; }
+  .fine { margin-top: 1.4rem; font-size: .78rem; color: var(--dim); }
+  .topic { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: .55rem .75rem; margin: 0 0 1rem; overflow-wrap: anywhere; }
+  .who-here { font-size: .85rem; color: var(--dim); margin: 0 0 1rem; overflow-wrap: anywhere; }
+  .linkbox { border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: .6rem .7rem; margin: 0 0 1rem; }
+  .linkbox.adminbox { border-color: var(--mention-line); background: var(--mention-bg); }
+  .linkbox h2 { font-size: .95rem; margin: 0 0 .25rem; }
+  .linkbox p { font-size: .84rem; margin: 0 0 .5rem; color: var(--dim); }
+  .adminbox p { color: var(--fg); }
+  .linktext { display: block; width: 100%; font: 12.5px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+              word-break: break-all; background: var(--code-bg); border-radius: 6px; padding: .45rem .55rem; margin-bottom: .5rem; user-select: all; }
+  .btn { border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: .4rem .8rem; font-size: .9rem; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
+  .btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 600; }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .check { display: flex; gap: .5rem; align-items: center; margin: 0 0 1rem; font-size: .9rem; }
+  .check input { width: 1.1rem; height: 1.1rem; }
+  .card label.check { display: flex; font-weight: 400; font-size: .92rem; margin: 0 0 1rem; }
+
+  /* ---- app shell ---- */
+  #app { display: flex; flex-direction: column; height: 100dvh; }
+  .top {
+    flex: 0 0 auto; display: flex; align-items: center; gap: .55rem;
+    padding: .55rem .8rem; padding-top: calc(.55rem + env(safe-area-inset-top));
+    border-bottom: 1px solid var(--line); background: var(--bg); position: relative;
+  }
+  .brand { font-weight: 600; color: var(--dim); text-decoration: none; font-size: .85rem; flex: 0 0 auto; }
+  .brand:hover { color: var(--fg); }
+  .roomhead { flex: 1 1 auto; min-width: 0; }
+  .rtitle { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rsub { font-size: .76rem; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .conn { flex: 0 0 auto; font-size: .76rem; color: var(--warn-fg); background: var(--warn-bg); border-radius: 999px; padding: .1rem .55rem; }
+  .iconbtn { flex: 0 0 auto; border: 1px solid var(--line); background: transparent; color: var(--fg);
+             border-radius: 8px; min-width: 2.2rem; height: 2.2rem; padding: 0 .5rem; font-size: 1.05rem; line-height: 1; }
+  .iconbtn:hover { background: var(--hover); }
+  #navbtn { display: none; }
+  .menu { position: absolute; right: .6rem; top: calc(100% + 4px); z-index: 30; min-width: 15rem; background: var(--card);
+          border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.18); padding: .3rem; }
+  .menu button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: .5rem .7rem; border-radius: 6px; }
+  .menu button:hover, .menu button:focus-visible { background: var(--hover); }
+  .menu .danger { color: var(--danger); }
+  .menu .msec { font-size: .7rem; text-transform: uppercase; letter-spacing: .05em; color: var(--dim); padding: .45rem .7rem .15rem; }
+  .menu hr { border: 0; border-top: 1px solid var(--line); margin: .3rem 0; }
+  .banner { flex: 0 0 auto; background: var(--warn-bg); color: var(--warn-fg); padding: .5rem 1rem; font-size: .88rem; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+
+  .shell { flex: 1 1 auto; display: flex; min-height: 0; position: relative; }
+  .side { flex: 0 0 15.5rem; background: var(--side); border-right: 1px solid var(--line); overflow-y: auto; padding: .6rem .45rem 1rem; }
+  .sec { font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; color: var(--dim); padding: .7rem .55rem .25rem; }
+  .side ul { list-style: none; margin: 0; padding: 0; }
+  .conv { display: flex; align-items: center; gap: .45rem; width: 100%; border: 0; background: transparent; text-align: left;
+          padding: .38rem .55rem; border-radius: 7px; min-height: 2.1rem; }
+  .conv:hover { background: var(--hover); }
+  .conv.sel { background: var(--sel); color: var(--sel-fg); }
+  .conv.sel .kind, .conv.sel .you { color: inherit; opacity: .8; }
+  .conv.gone { opacity: .55; }
+  .conv .pname { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .conv.unread .pname { font-weight: 700; }
+  .conv .hash { width: .7rem; text-align: center; color: var(--dim); font-weight: 700; flex: 0 0 auto; }
+  .conv.sel .hash { color: inherit; }
+  .dot { flex: 0 0 auto; width: .6rem; height: .6rem; border-radius: 50%; background: var(--offline); }
+  .dot.online { background: var(--online); }
+  .dot.away { background: transparent; border: 2px solid var(--away); }
+  .kind { font-size: .72rem; color: var(--dim); flex: 0 0 auto; }
+  .you { font-size: .78rem; color: var(--dim); flex: 0 0 auto; }
+  .who { display: flex; flex-direction: column; min-width: 0; flex: 0 1 auto; }
+  .who .pname { line-height: 1.2; }
+  .seen { font-size: .72rem; line-height: 1.2; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .conv.sel .seen { color: inherit; opacity: .8; }
+  .sys.presence { font-style: italic; }
+  .warnicon { color: var(--danger); flex: 0 0 auto; font-weight: 700; }
+  .count { margin-left: auto; flex: 0 0 auto; background: var(--dim); color: var(--bg); font-size: .7rem; font-weight: 700;
+           border-radius: 999px; padding: 0 .4rem; min-width: 1.2rem; text-align: center; }
+  .count.hot { background: var(--danger); color: #fff; }
+  .scrim { display: none; }
+
+  .main { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; }
+  .panehead { flex: 0 0 auto; padding: .5rem 1rem; border-bottom: 1px solid var(--line); display: flex; gap: .6rem; align-items: center; }
+  .panehead .ph-text { flex: 1 1 auto; min-width: 0; }
+  .panehead .btn { flex: 0 0 auto; white-space: nowrap; }
+  .ph-title { font-weight: 700; overflow-wrap: anywhere; }
+  .ph-sub { font-size: .78rem; color: var(--dim); overflow-wrap: anywhere; }
+  .ph-sub.bad { color: var(--danger); }
+  .safety { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+  .log { flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; padding: .6rem 0 1rem; }
+  .start { color: var(--dim); font-size: .85rem; padding: .6rem 1rem 1rem; }
+  .older { display: block; margin: .3rem auto .8rem; }
+  .day { display: flex; align-items: center; gap: .6rem; color: var(--dim); font-size: .74rem; font-weight: 600; margin: .8rem 1rem .3rem; }
+  .day::before, .day::after { content: ""; flex: 1 1 auto; border-top: 1px solid var(--line); }
+  .divider { display: flex; align-items: center; gap: .6rem; color: var(--danger); font-size: .74rem; font-weight: 700; margin: .5rem 1rem; }
+  .divider::after { content: ""; flex: 1 1 auto; border-top: 1px solid var(--danger); }
+  .msg { padding: .3rem 1rem .2rem; border-left: 3px solid transparent; overflow-wrap: anywhere; }
+  .msg:hover { background: var(--hover); }
+  .msg.cont { padding-top: 0; }
+  .msg.mention { background: var(--mention-bg); border-left-color: var(--mention-line); }
+  .meta { display: flex; align-items: baseline; gap: .45rem; flex-wrap: wrap; }
+  .meta .name { font-weight: 700; }
+  .msg.mine .meta .name { color: var(--accent); }
+  .meta .badge { font-size: .68rem; border: 1px solid var(--line); border-radius: 4px; padding: 0 .3rem; color: var(--dim); }
+  .meta .time { font-size: .72rem; color: var(--dim); }
+  .body { unicode-bidi: plaintext; }
+  .body.fail { color: var(--dim); font-style: italic; }
+  .at { background: var(--at); border-radius: 4px; padding: 0 .15em; font-weight: 600; }
+  .at.me { background: var(--mention-line); color: #1a1a19; }
+  .sys { color: var(--dim); font-size: .82rem; padding: .2rem 1rem; overflow-wrap: anywhere; }
+  pre { margin: .35rem 0 .15rem; background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: .55rem .7rem; overflow-x: auto; }
+  pre code { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  code.inline { background: var(--code-bg); border-radius: 4px; padding: .08em .3em; font: .88em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .copy { display: block; margin-left: auto; border: 0; background: transparent; color: var(--dim); font-size: .72rem; padding: .1rem .2rem; }
+  .file { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; border: 1px solid var(--line); background: var(--card);
+          border-radius: 8px; padding: .45rem .6rem; margin: .3rem 0; max-width: 28rem; }
+  .file .fname { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+  .file .fsize { color: var(--dim); font-size: .78rem; }
+  .file .fbtns { display: flex; gap: .4rem; margin-left: auto; }
+  .file .ferr { color: var(--danger); font-size: .8rem; width: 100%; }
+  .file img { display: block; max-width: 100%; max-height: 22rem; border-radius: 6px; width: 100%; object-fit: contain; background: var(--code-bg); }
+
+  /* ---- composer ---- */
+  .composer { flex: 0 0 auto; border-top: 1px solid var(--line); padding: .5rem .8rem calc(.55rem + env(safe-area-inset-bottom)); position: relative; }
+  .hint { color: var(--dim); font-size: .8rem; min-height: 1.15em; margin-bottom: .25rem; overflow-wrap: anywhere; }
+  .hint.bad { color: var(--danger); }
+  .row { display: flex; gap: .45rem; align-items: flex-end; }
+  textarea {
+    flex: 1 1 auto; min-width: 0; resize: none; border: 1px solid var(--line); border-radius: 10px; padding: .55rem .7rem;
+    background: var(--card); font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; max-height: 10rem;
+  }
+  textarea:disabled { opacity: .55; }
+  .send { flex: 0 0 auto; border: 0; border-radius: 10px; padding: .6rem 1rem; background: var(--accent); color: var(--accent-fg); font-weight: 600; }
+  .send:disabled { opacity: .4; cursor: default; }
+  .attach { height: 2.55rem; }
+  .chips { display: flex; flex-wrap: wrap; gap: .35rem; margin-bottom: .35rem; }
+  .chip { display: flex; align-items: center; gap: .3rem; border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: .1rem .2rem .1rem .6rem; font-size: .82rem; max-width: 100%; }
+  .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip button { border: 0; background: transparent; color: var(--dim); padding: 0 .35rem; font-size: 1rem; line-height: 1; }
+  .ac { position: absolute; left: .8rem; bottom: calc(100% - .3rem); z-index: 20; background: var(--card); border: 1px solid var(--line);
+        border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.16); padding: .25rem; min-width: 13rem; max-width: calc(100% - 1.6rem); }
+  .ac button { display: flex; gap: .5rem; align-items: center; width: 100%; text-align: left; border: 0; background: transparent; padding: .4rem .6rem; border-radius: 6px; }
+  .ac button.on { background: var(--sel); color: var(--sel-fg); }
+  .ac .kind { color: inherit; opacity: .75; }
+
+  /* ---- dialog ---- */
+  dialog { border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--fg); padding: 0; width: min(30rem, calc(100vw - 2rem)); }
+  dialog::backdrop { background: rgba(0,0,0,.45); }
+  .dlgbox { padding: 1.1rem 1.2rem 1rem; }
+  .dlgbox h2 { margin: 0 0 .5rem; font-size: 1.1rem; overflow-wrap: anywhere; }
+  .dlgbox p { margin: 0 0 .7rem; color: var(--dim); font-size: .92rem; overflow-wrap: anywhere; }
+  .dlgbox label { display: block; font-size: .85rem; font-weight: 600; margin-bottom: .3rem; }
+  .dlgbox input[type=text] { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: .5rem .6rem; background: var(--bg); font-size: 16px; margin-bottom: .3rem; }
+  .dlgrow { display: flex; justify-content: flex-end; gap: .5rem; margin-top: .8rem; flex-wrap: wrap; }
+  .picklist { display: flex; flex-direction: column; gap: .3rem; max-height: 50vh; overflow-y: auto; }
+  .picklist button { display: flex; align-items: center; gap: .5rem; text-align: left; border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: .5rem .7rem; }
+  .picklist button:hover { background: var(--hover); }
+
+  /* ---- narrow screens: the sidebar becomes a drawer ---- */
+  @media (max-width: 720px) {
+    #navbtn { display: inline-block; }
+    .brand { display: none; }
+    .side { position: absolute; z-index: 25; top: 0; bottom: 0; left: 0; width: min(18rem, 85vw); transform: translateX(-102%);
+            transition: transform .18s ease; box-shadow: 4px 0 24px rgba(0,0,0,.2); }
+    .side.open { transform: none; }
+    .scrim.open { display: block; position: absolute; inset: 0; z-index: 24; background: rgba(0,0,0,.35); }
+    .panehead { padding: .45rem .8rem; }
+    .msg, .sys, .start { padding-left: .8rem; padding-right: .8rem; }
+    .day, .divider { margin-left: .8rem; margin-right: .8rem; }
+    .send { padding: .6rem .8rem; }
+  }
+  @media (prefers-reduced-motion: reduce) { .side { transition: none; } }
+</style>
+</head>
+<body>
+
+<div id="screen" class="screen" hidden>
+  <div class="card" id="card" aria-live="polite"></div>
+</div>
+
+<div id="app" hidden>
+  <header class="top">
+    <button class="iconbtn" id="navbtn" aria-label="Show conversations" aria-expanded="false" aria-controls="side">&#9776;</button>
+    <a class="brand" href="/">agentalk</a>
+    <div class="roomhead">
+      <div class="rtitle" id="rtitle"></div>
+      <div class="rsub" id="rsub"></div>
+    </div>
+    <span class="conn" id="conn" role="status" hidden>Reconnecting&hellip;</span>
+    <button class="iconbtn" id="menubtn" aria-haspopup="menu" aria-expanded="false" aria-label="Room menu">&#8943;</button>
+    <div class="menu" id="menu" role="menu" hidden></div>
+  </header>
+  <div class="banner" id="banner" role="alert" hidden></div>
+  <div class="shell">
+    <nav class="side" id="side" aria-label="Conversations">
+      <div class="sec">Channel</div>
+      <ul id="convs"></ul>
+      <div class="sec">People</div>
+      <ul id="people"></ul>
+    </nav>
+    <div class="scrim" id="scrim"></div>
+    <main class="main">
+      <div class="panehead" id="panehead"></div>
+      <div class="log" id="log" tabindex="0" role="log" aria-label="Messages"></div>
+      <footer class="composer">
+        <div class="ac" id="ac" role="listbox" aria-label="Mention someone" hidden></div>
+        <div class="chips" id="chips" hidden></div>
+        <div class="hint" id="hint" aria-live="polite"></div>
+        <div class="row">
+          <button class="iconbtn attach" id="attach" aria-label="Attach a file" title="Attach a file (up to 10 MB)">&#128206;</button>
+          <input type="file" id="file" multiple hidden>
+          <label for="input" class="sr">Message</label>
+          <textarea id="input" rows="1" dir="auto" placeholder="Message the room" enterkeyhint="send" autocomplete="off"></textarea>
+          <button class="send" id="send">Send</button>
+        </div>
+      </footer>
+    </main>
+  </div>
+</div>
+
+<div id="announce" class="sr" aria-live="polite"></div>
+<dialog id="dlg" aria-labelledby="dlg-t"></dialog>
+
+<!-- No nonce on purpose: the CSP pins this block by SHA-256, so an injected
+     script (e.g. a CDN's analytics insert) has no hash and cannot run. The
+     crypto core is spliced in at the marker below, once, at server start. -->
+<script>
+(function () {
+  "use strict";
+
+  /*__AGENTALK_CRYPTO_CORE__*/
+
+  // ================================================================ basics
+
+  var $ = function (id) { return document.getElementById(id); };
+  var IDX_KEY = "agentalk:v2:index";
+  var NOTIFY_KEY = "agentalk:v2:notify";
+  var MAX_FILE = 10 * 1024 * 1024;
+  var MAX_TEXT = 16000;
+  var POLL_TIMEOUT_MS = 60000;
+  var IDLE_PAUSE_MS = 15 * 60000;
+
+  var S = {
+    roomId: null, entry: null, priv: null,
+    roster: [], rosterRev: -1, byId: new Map(), dmKeys: new Map(),
+    items: new Map(), list: [], hasOlder: false, minSeq: Infinity,
+    conv: "room", dividerSeq: null, panePrev: null, paneLast: 0,
+    presence: new Map(), lastSeen: new Map(), presN: 0, cursor: 0,
+    running: false, paused: false, loopId: 0, ctl: null,
+    hideTimer: null, notify: false, lastBlip: 0,
+    pending: [], sending: false, ac: null, keyErr: null, title: ""
+  };
+
+  // Every peer-controlled string in this file reaches the DOM through here
+  // (textContent) or createTextNode. Never innerHTML.
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = String(text);
+    return n;
+  }
+  function btn(cls, text, fn) {
+    var b = el("button", cls, text);
+    b.type = "button";
+    if (fn) b.addEventListener("click", fn);
+    return b;
+  }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function fmtFp(fp) { return String(fp || "").replace(/(.{4})(?=.)/g, "$1 "); }
+  function fmtSize(n) {
+    n = Number(n) || 0;
+    if (n < 1024) return n + " B";
+    if (n < 1024 * 1024) return (n / 1024).toFixed(n < 10240 ? 1 : 0) + " KB";
+    return (n / 1048576).toFixed(1) + " MB";
+  }
+  function fmtTime(ts) {
+    try { return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); } catch (e) { return ""; }
+  }
+  function dayKey(ts) { var d = new Date(ts); return d.getFullYear() + "-" + d.getMonth() + "-" + d.getDate(); }
+  function dayLabel(ts) {
+    var d = new Date(ts), now = new Date();
+    var y = new Date(now.getTime() - 86400000);
+    if (dayKey(ts) === dayKey(now.getTime())) return "Today";
+    if (dayKey(ts) === dayKey(y.getTime())) return "Yesterday";
+    try { return d.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" }); }
+    catch (e) { return d.toDateString(); }
+  }
+  function safeFileName(n) {
+    var s = String(n || "file").replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, "_").replace(/^\.+/, "").trim();
+    return (s || "file").slice(0, 120);
+  }
+  function cleanTitle(t) { return String(t || "").replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 80); }
+
+  // ================================================================ storage
+
+  function lsGet(k) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
+  function lsDel(k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } }
+  function ssGet(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }
+  function ssSet(k, v) { try { sessionStorage.setItem(k, v); } catch (e) { /* ignore */ } }
+  function ssDel(k) { try { sessionStorage.removeItem(k); } catch (e) { /* ignore */ } }
+  function roomKey(id) { return "agentalk:v2:room:" + id; }
+  function pendKey(id) { return "agentalk:v2:pending:" + id; }
+
+  function loadEntry(id) {
+    var e = lsGet(roomKey(id));
+    if (!e || e.v !== 2 || e.room_id !== id) return null;
+    if (e.removed) return e;
+    if (!AG_MEMBER_RE.test(e.member_id || "") || !AG_SECRET_RE.test(e.member_secret || "") || !e.keys) return null;
+    return e;
+  }
+  function saveEntry() { if (S.entry) lsSet(roomKey(S.entry.room_id), S.entry); }
+  // The index holds NO secrets: the landing page lists rooms from it.
+  function indexUpsert(id, title) {
+    var a = lsGet(IDX_KEY);
+    if (!Array.isArray(a)) a = [];
+    a = a.filter(function (x) { return x && x.room_id !== id; });
+    a.unshift({ room_id: id, title: title || "", last_opened: Date.now() });
+    lsSet(IDX_KEY, a.slice(0, 200));
+  }
+  function indexRemove(id) {
+    var a = lsGet(IDX_KEY);
+    if (!Array.isArray(a)) return;
+    lsSet(IDX_KEY, a.filter(function (x) { return x && x.room_id !== id; }));
+  }
+
+  // The ECDH private key is generated non-extractable and kept in IndexedDB
+  // as a CryptoKey (structured clone). Page script can use it, never read it.
+  function idbOpen() {
+    return new Promise(function (res, rej) {
+      var rq;
+      try { rq = indexedDB.open("agentalk", 1); } catch (e) { rej(e); return; }
+      rq.addEventListener("upgradeneeded", function () {
+        try { rq.result.createObjectStore("keys"); } catch (e) { /* exists */ }
+      });
+      rq.addEventListener("success", function () { res(rq.result); });
+      rq.addEventListener("error", function () { rej(rq.error || new Error("idb")); });
+      rq.addEventListener("blocked", function () { rej(new Error("idb_blocked")); });
+    });
+  }
+  function idbDo(mode, fn) {
+    return idbOpen().then(function (db) {
+      return new Promise(function (res, rej) {
+        var tx = db.transaction("keys", mode);
+        var rq = fn(tx.objectStore("keys"));
+        tx.addEventListener("complete", function () { db.close(); res(rq ? rq.result : undefined); });
+        tx.addEventListener("error", function () { db.close(); rej(tx.error || new Error("idb")); });
+        tx.addEventListener("abort", function () { db.close(); rej(tx.error || new Error("idb_abort")); });
+      });
+    });
+  }
+  function idbPut(id, val) { return idbDo("readwrite", function (st) { return st.put(val, id); }).then(function () { return true; }, function () { return false; }); }
+  function idbGet(id) { return idbDo("readonly", function (st) { return st.get(id); }).then(function (v) { return v || null; }, function () { return null; }); }
+  function idbDel(id) { return idbDo("readwrite", function (st) { return st.delete(id); }).then(function () {}, function () {}); }
+
+  function forgetRoom(id) { lsDel(roomKey(id)); indexRemove(id); ssDel(pendKey(id)); return idbDel(id); }
+  function persistStorage() {
+    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {}); } catch (e) { /* ignore */ }
+  }
+
+  // ================================================================ http
+
+  async function req(method, path, opts) {
+    opts = opts || {};
+    var headers = Object.assign({}, opts.headers || {});
+    var body;
+    if (opts.json !== undefined) { headers["content-type"] = "application/json"; body = JSON.stringify(opts.json); }
+    else if (opts.raw) { headers["content-type"] = "application/octet-stream"; body = opts.raw; }
+    var res;
+    try {
+      res = await fetch(path, { method: method, headers: headers, body: body, signal: opts.signal, cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer" });
+    } catch (e) {
+      return { status: 0, json: {}, error: e && e.name === "AbortError" ? "aborted" : "network" };
+    }
+    if (opts.binary && res.status === 200) {
+      try { return { status: 200, bytes: new Uint8Array(await res.arrayBuffer()) }; }
+      catch (e) { return { status: 0, json: {}, error: "network" }; }
+    }
+    var json = null;
+    try { json = await res.json(); } catch (e) { json = null; }
+    if (!json || typeof json !== "object") json = {};
+    return { status: res.status, json: json, error: json.error || (res.status === 200 ? null : "http_" + res.status) };
+  }
+  function api(method, p, opts) {
+    opts = opts || {};
+    opts.headers = Object.assign({ authorization: "Bearer " + S.entry.member_id + "." + S.entry.member_secret }, opts.headers || {});
+    return req(method, "/rooms/" + S.roomId + p, opts);
+  }
+  function plainError(r) {
+    if (r.status === 0) return "Couldn't reach the server. Check your connection and try again.";
+    if (r.status === 429) return "Too many requests right now. Wait a minute and try again.";
+    var map = {
+      message_too_large: "That message is too long. Please split it up.",
+      file_too_large: "That file is too big (the limit is 10 MB).",
+      room_storage_full: "This room has run out of storage space.",
+      server_storage_full: "The server is out of storage space.",
+      recipient_not_found: "That person is no longer in the room.",
+      not_admin: "This browser doesn't have admin access to the room."
+    };
+    return map[r.error] || ("Something went wrong (" + String(r.error || r.status).slice(0, 40) + "). Please try again.");
+  }
+
+  // ================================================================ screens
+
+  function showCard(nodes) {
+    stopLoop();
+    $("app").hidden = true;
+    $("screen").hidden = false;
+    var card = $("card");
+    var brand = el("a", "brandline", "agentalk");
+    brand.href = "/";
+    card.replaceChildren(brand);
+    nodes.forEach(function (n) { if (n) card.appendChild(n); });
+  }
+  function showMessage(title, text, extra) {
+    var nodes = [el("h1", null, title), el("p", null, text)];
+    if (extra) nodes.push(extra);
+    var home = el("a", "btn", "Go to your rooms");
+    home.href = "/";
+    nodes.push(home);
+    showCard(nodes);
+    document.title = "agentalk";
+  }
+  function showBusy(text) { showCard([el("h1", null, text), el("p", null, "This takes a second.")]); }
+
+  // ================================================================ boot
+
+  function boot() {
+    try { S.notify = lsGet(NOTIFY_KEY) === 1 && window.Notification && Notification.permission === "granted"; } catch (e) { S.notify = false; }
+    if (!window.crypto || !crypto.subtle) {
+      showMessage("This page needs a secure connection", "Encryption isn't available over plain http. Open the link over https and it will work.");
+      return;
+    }
+    var path = location.pathname;
+    if (path === "/new" || path === "/new/") { viewCreate(); return; }
+    var m = /^\/r\/([0-9a-f]{16})\/?$/.exec(path);
+    if (!m) { showMessage("This link isn't right", "It doesn't point at a room. Ask whoever sent it to share the whole link again."); return; }
+    S.roomId = m[1];
+    var hash = location.hash ? location.hash.slice(1) : "";
+    if (hash) {
+      // Keep the secrets (tab-scoped) before wiping them from the address bar,
+      // so a reload during the name prompt still works.
+      ssSet(pendKey(S.roomId), hash);
+      try { history.replaceState(null, "", location.pathname); } catch (e) { /* ignore */ }
+    } else {
+      hash = ssGet(pendKey(S.roomId)) || "";
+    }
+    var L = null;
+    if (hash) {
+      try { L = agParseLink(location.origin + "/r/" + S.roomId + "#" + hash); }
+      catch (e) { L = { bad: e.message }; }
+    }
+    routeRoom(L).catch(function (e) {
+      showMessage("Something went wrong", "The room couldn't be opened (" + String(e && e.message || e).slice(0, 60) + "). Reload the page to try again.");
+    });
+  }
+
+  async function routeRoom(L) {
+    var stored = loadEntry(S.roomId);
+    var live = stored && !stored.removed ? stored : null;
+    if (L && L.bad) {
+      if (live) { ssDel(pendKey(S.roomId)); return openRoom(live); }
+      return showMessage("This link isn't complete", "Part of the link is missing. Messaging apps sometimes cut long links in half. Ask whoever sent it to share the whole link again.");
+    }
+    if (L && L.admin_seed) return adminRestore(L, live);
+    if (L) {
+      if (live) { ssDel(pendKey(S.roomId)); return openRoom(live); }
+      return joinFlow(L, null, null);
+    }
+    if (live) return openRoom(live);
+    if (stored && stored.removed) {
+      return showMessage(stored.removed === "kicked" ? "You were removed from this room" : "You left this room",
+        "To come back, ask someone in the room for a fresh link.");
+    }
+    showMessage("Open the full room link", "Open the full room link you were sent (it includes a part after #). This browser hasn't joined this room yet.");
+  }
+
+  // ---------------------------------------------------------------- create
+
+  function nameHelp() {
+    return "Letters, numbers, dots, dashes or underscores, up to 32 characters. No spaces.";
+  }
+  function nameError(name) {
+    if (!name) return "Please type a name.";
+    if (/\s/.test(name)) return "Names can't have spaces. Try " + name.trim().replace(/\s+/g, "-").replace(/[^A-Za-z0-9._-]/g, "").slice(0, 32) + " instead.";
+    if (agNameProblem(name, "human")) return "That name won't work. " + nameHelp();
+    return null;
+  }
+  function field(id, label, opts) {
+    var wrap = document.createDocumentFragment();
+    var l = el("label", null, label);
+    l.htmlFor = id;
+    var i = el("input");
+    i.type = "text";
+    i.id = id;
+    i.maxLength = opts.max || 32;
+    i.spellcheck = false;
+    if (opts.placeholder) i.placeholder = opts.placeholder;
+    if (opts.value) i.value = opts.value;
+    if (opts.autocomplete) i.autocomplete = opts.autocomplete;
+    i.setAttribute("dir", "auto");
+    wrap.appendChild(l);
+    wrap.appendChild(i);
+    if (opts.help) wrap.appendChild(el("div", "help", opts.help));
+    return { frag: wrap, input: i };
+  }
+  function onEnter(input, fn) {
+    input.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); fn(); }
+    });
+  }
+
+  function viewCreate() {
+    var t = field("f-title", "Room name (optional)", { max: 80, placeholder: "e.g. Website relaunch", help: "Only people in the room can see it. It's encrypted." });
+    var n = field("f-name", "Your name", { max: 32, placeholder: "e.g. Dana", autocomplete: "nickname", help: nameHelp() });
+    var err = el("div", "err");
+    var go = btn("go", "Create room");
+    var run = async function () {
+      var title = cleanTitle(t.input.value);
+      var name = n.input.value.trim();
+      var why = nameError(name);
+      if (why) { err.textContent = why; n.input.focus(); return; }
+      go.disabled = true;
+      err.textContent = "";
+      go.textContent = "Creating…";
+      try { await doCreate(title, name); }
+      catch (e) { err.textContent = (e && e.message) || "Couldn't create the room. Please try again."; }
+      go.disabled = false;
+      go.textContent = "Create room";
+    };
+    go.addEventListener("click", run);
+    onEnter(t.input, run);
+    onEnter(n.input, run);
+    showCard([
+      el("h1", null, "Start a new room"),
+      el("p", null, "A private, end-to-end encrypted room where you and your Claude sessions can talk. You'll get a link to invite others."),
+      t.frag, n.frag, go, err,
+      el("p", "fine", "The server relays messages but can't read them. Your keys stay in this browser.")
+    ]);
+    document.title = "New room · agentalk";
+    n.input.focus();
+  }
+
+  async function doCreate(title, name) {
+    var ident = await agNewIdentity(false);
+    var mat = await agCreateRoomMaterial(title || null, name, "human", ident);
+    var r = await req("POST", "/rooms", { json: mat.body });
+    if (r.status !== 200) {
+      if (r.error === "invalid_name" || r.error === "name_rejected") throw new Error("That name won't work. " + nameHelp());
+      throw new Error(plainError(r));
+    }
+    var entry = {
+      v: 2, room_id: mat.room_id, name: name, member_id: ident.member_id, member_secret: ident.member_secret,
+      keys: { 0: mat.key }, invite: mat.invite, admin_pub: mat.admin_pub, admin_fp: mat.admin_fp, admin_seed: mat.admin_seed,
+      cursor: 0, title: title || "", joined_seq: r.json.seq, read: { room: r.json.seq }, admin_unseen: true
+    };
+    S.roomId = mat.room_id;
+    S.entry = entry;
+    var ok = await idbPut(mat.room_id, { priv: ident.pair.privateKey, pub: ident.pub });
+    saveEntry();
+    indexUpsert(mat.room_id, entry.title);
+    persistStorage();
+    try { history.replaceState(null, "", "/r/" + mat.room_id); } catch (e) { /* ignore */ }
+    showCreated(entry, ident.pair.privateKey, ok);
+  }
+
+  function linkBox(cls, title, text, link, copyLabel, onCopy) {
+    var box = el("div", "linkbox" + (cls ? " " + cls : ""));
+    box.appendChild(el("h2", null, title));
+    box.appendChild(el("p", null, text));
+    box.appendChild(el("code", "linktext", link));
+    var b = btn("btn primary", copyLabel);
+    b.addEventListener("click", function () { copyText(link, b, copyLabel); if (onCopy) onCopy(); });
+    box.appendChild(b);
+    return box;
+  }
+
+  function showCreated(entry, priv, keptKey) {
+    var invite = agInviteLink(location.origin, entry.room_id, entry.invite, entry.keys[agMaxEpoch(entry.keys)], entry.admin_fp);
+    var admin = agAdminLink(location.origin, entry.room_id, entry.admin_seed);
+    var open = btn("go", "Open the room");
+    open.disabled = true;
+    var cb = el("input");
+    cb.type = "checkbox";
+    cb.id = "saved-cb";
+    var cbl = el("label", "check");
+    cbl.htmlFor = "saved-cb";
+    cbl.appendChild(cb);
+    cbl.appendChild(document.createTextNode("I saved the admin link"));
+    cb.addEventListener("change", function () { open.disabled = !cb.checked; });
+    var adminBox = linkBox("adminbox", "Admin link (keep it secret)",
+      "Save this admin link somewhere private. It's the only way to manage the room (remove people, rename, delete). It is shown only once.",
+      admin, "Copy admin link", function () { cb.checked = true; open.disabled = false; });
+    var inviteBox = linkBox("", "Invite link",
+      "Send this to the people and Claude sessions you want in the room. Anyone with it can join and read the room's history.",
+      invite, "Copy invite link");
+    open.addEventListener("click", function () {
+      delete entry.admin_unseen;
+      S.entry = entry;
+      saveEntry();
+      openRoom(entry, priv);
+    });
+    var nodes = [el("h1", null, "Room created"), inviteBox, adminBox, cbl, open];
+    if (!keptKey) nodes.push(el("p", "err", "This browser won't let the page store its private key, so it will forget you when you close it. Direct messages won't work after that."));
+    showCard(nodes);
+    document.title = "Room created · agentalk";
+  }
+
+  // ---------------------------------------------------------------- join
+
+  function linkFailure(r) {
+    if (r.error === "invite_invalid") {
+      return showMessage("This link was replaced", "The room's invite link changed (this usually happens after the admin removes someone). Ask someone in the room for the new link.");
+    }
+    if (r.error === "room_deleted") return showMessage("This room was deleted", "Its admin deleted it, along with all of its messages.");
+    if (r.error === "room_not_found") return showMessage("This room doesn't exist", "Check that you have the whole link, or ask for a new one.");
+    if (r.error === "not_admin") return showMessage("This admin link isn't valid", "It doesn't match this room. Check that you copied the whole admin link.");
+    return showMessage("Couldn't open the room", plainError(r), retryButton());
+  }
+  function retryButton() {
+    var b = btn("btn primary", "Try again", function () { location.reload(); });
+    var p = el("p");
+    p.appendChild(b);
+    return p;
+  }
+
+  async function adminRestore(L, live) {
+    showBusy("Checking the admin link…");
+    var a = await agAdminDerive(S.roomId, L.admin_seed);
+    var r = await req("GET", "/rooms/" + S.roomId + "/admin/keyring", { headers: { "x-agentalk-admin": a.auth } });
+    if (r.status !== 200) return linkFailure(r);
+    var ring;
+    try { ring = await agKeyringOpen(S.roomId, a.wrap, r.json.admin_keyring_ct); }
+    catch (e) { return showMessage("This admin link isn't valid", "It couldn't unlock the room's keys. Check that you copied the whole admin link."); }
+    if (live) {
+      if (live.admin_pub !== r.json.admin_pub) return showMessage("This admin link doesn't match", "It belongs to a different room identity than the one this browser joined.");
+      live.admin_seed = L.admin_seed;
+      S.entry = live;
+      saveEntry();
+      ssDel(pendKey(S.roomId));
+      return openRoom(live);
+    }
+    var L2 = { invite: ring.invite_token, key: ring.keys[ring.epoch], admin_fp: null, name: L.name, topic: null };
+    return joinFlow(L2, L.admin_seed, r.json.admin_pub);
+  }
+
+  async function joinFlow(L, adminSeed, ringAdminPub) {
+    showBusy("Opening the room…");
+    var id = S.roomId;
+    var pv = await req("GET", "/rooms/" + id + "/preview", { headers: { "x-agentalk-invite": L.invite } });
+    if (pv.status !== 200) return linkFailure(pv);
+    var p = pv.json;
+    var adminFp = await agPubFp(p.admin_pub);
+    if ((ringAdminPub && p.admin_pub !== ringAdminPub) || (L.admin_fp && L.admin_fp !== adminFp)) {
+      return showMessage("This link doesn't match the room", "The server answered with a different room identity than the one your link expects. Don't join; tell whoever sent you the link.");
+    }
+    if ((await agKeyFp(L.key)) !== p.key_fp) {
+      return showMessage("This link is out of date", "The room's key changed since this link was made. Ask someone in the room for a fresh link.");
+    }
+    var title = "";
+    if (p.title_ct && p.title_epoch === p.epoch) {
+      try { title = await agTitleOpen(id, p.epoch, L.key, p.title_ct); } catch (e) { title = ""; }
+    }
+    var ctx = { L: L, pv: p, adminFp: adminFp, adminSeed: adminSeed, title: title, ident: null };
+    var n = field("f-name", "Your name", { max: 32, placeholder: "e.g. Dana", autocomplete: "nickname", help: nameHelp(), value: L.name && !agNameProblem(L.name, "human") ? L.name : "" });
+    var err = el("div", "err");
+    var go = btn("go", adminSeed ? "Join as admin" : "Join the room");
+    var nodes = [el("h1", null, adminSeed ? "Restore admin access" : (title ? "Join “" + title + "”" : "You're invited to a room"))];
+    nodes.push(el("p", null, adminSeed
+      ? "This browser isn't in the room yet. Pick a name to join it; you'll be able to manage the room from here."
+      : "Pick a name so people know who's talking. You can't change it later."));
+    if (L.topic) {
+      var tp = el("div", "topic");
+      tp.appendChild(el("strong", null, "About: "));
+      tp.appendChild(document.createTextNode(L.topic));
+      nodes.push(tp);
+    }
+    if (Array.isArray(p.members) && p.members.length) {
+      var names = p.members.slice(0, 12).map(function (m) { return String(m.name) + (m.kind === "agent" ? " (Claude)" : ""); });
+      nodes.push(el("p", "who-here", "Already here: " + names.join(", ") + (p.members.length > 12 ? " and " + (p.members.length - 12) + " more" : "")));
+    }
+    nodes.push(n.frag, go, err, el("p", "fine", "This room is end-to-end encrypted. The server relays messages but can't read them."));
+    var run = async function () {
+      var name = n.input.value.trim();
+      var why = nameError(name);
+      if (why) { err.textContent = why; n.input.focus(); return; }
+      go.disabled = true;
+      err.textContent = "";
+      go.textContent = "Joining…";
+      var msg = await doJoin(ctx, name);
+      if (msg) { err.textContent = msg; go.disabled = false; go.textContent = adminSeed ? "Join as admin" : "Join the room"; n.input.focus(); }
+    };
+    go.addEventListener("click", run);
+    onEnter(n.input, run);
+    showCard(nodes);
+    document.title = (title ? title + " · " : "") + "agentalk";
+    if (n.input.value) run();
+    else n.input.focus();
+  }
+
+  // Returns an error message for the form, or null once the room is open.
+  async function doJoin(ctx, name) {
+    var id = S.roomId, p = ctx.pv, L = ctx.L;
+    if (!ctx.ident) ctx.ident = await agNewIdentity(false);
+    var ident = ctx.ident;
+    var member = await agMemberPayload(id, p.epoch, L.key, ident, name, "human");
+    var jr = await req("POST", "/rooms/" + id + "/join", { headers: { "x-agentalk-invite": L.invite }, json: { member: member, key_fp: p.key_fp } });
+    if (jr.status !== 200) {
+      if (jr.error === "name_taken") return "Someone in this room already uses that name. Please pick another.";
+      if (jr.error === "invalid_name" || jr.error === "name_rejected") return "That name won't work. " + nameHelp();
+      if (jr.error === "room_full") return "This room is full.";
+      if (jr.error === "invite_invalid") { linkFailure(jr); return null; }
+      if (jr.error === "key_mismatch" || jr.error === "stale_epoch") return "The room's key just changed. Ask someone in the room for a fresh link.";
+      if (jr.status === 404) { linkFailure(jr); return null; }
+      return plainError(jr);
+    }
+    var entry = {
+      v: 2, room_id: id, name: jr.json.name || name, member_id: ident.member_id, member_secret: ident.member_secret,
+      keys: {}, invite: L.invite, admin_pub: p.admin_pub, admin_fp: ctx.adminFp, cursor: 0, title: ctx.title,
+      joined_seq: jr.json.seq, read: { room: jr.json.seq }
+    };
+    if (ctx.adminSeed) entry.admin_seed = ctx.adminSeed;
+    S.entry = entry;
+    var kr = await api("GET", "/keys?since_epoch=-1");
+    var keys = null;
+    if (kr.status === 200) {
+      try { keys = await agWalkBack(id, kr.json.epochs, L.key, p.admin_pub); } catch (e) { keys = null; }
+    }
+    if (!keys) {
+      await api("POST", "/leave");
+      S.entry = null;
+      showMessage("This room's keys didn't check out", "Its key history couldn't be verified, so it isn't safe to use. Tell whoever sent you the link.");
+      return null;
+    }
+    entry.keys = keys;
+    if (p.title_ct && keys[p.title_epoch]) {
+      try { entry.title = await agTitleOpen(id, p.title_epoch, keys[p.title_epoch], p.title_ct); } catch (e) { /* keep */ }
+    }
+    var kept = await idbPut(id, { priv: ident.pair.privateKey, pub: ident.pub });
+    saveEntry();
+    indexUpsert(id, entry.title);
+    ssDel(pendKey(id));
+    persistStorage();
+    await openRoom(entry, ident.pair.privateKey);
+    if (!kept) banner("This browser won't let the page store its private key, so it will forget you when you close it.");
+    return null;
+  }
+
+  // ================================================================ keys + roster
+
+  function ctxFor() {
+    return {
+      myId: S.entry.member_id,
+      keys: S.entry.keys,
+      dmKey: async function (peerId) {
+        var m = S.byId.get(peerId);
+        if (!m || !m.verified || !S.priv) return null;
+        var c = S.dmKeys.get(peerId);
+        if (c && c.pub === m.pubkey) return c.key;
+        var k = await agDmKey(S.roomId, S.priv, m.pubkey, S.entry.member_id, peerId);
+        S.dmKeys.set(peerId, { pub: m.pubkey, key: k });
+        return k;
+      }
+    };
+  }
+
+  // Mirrors syncKeys() in client.mjs: unwrap and verify every newer epoch,
+  // and pick up the rotated invite token so any member can share a link.
+  async function syncKeys() {
+    var e = S.entry;
+    var have = agMaxEpoch(e.keys);
+    var r = await api("GET", "/keys?since_epoch=" + have);
+    if (r.status !== 200) {
+      var x = new Error(r.error || "keys_fetch_failed");
+      if (terminal(r)) x.stopped = true;
+      else x.net = true;
+      throw x;
+    }
+    if (!r.json.epochs.length) return [];
+    if (r.json.admin_pub !== e.admin_pub) throw new Error("admin_key_changed");
+    if (!S.priv) throw new Error("no_private_key");
+    var keys = await agSyncForward(S.roomId, e.keys, r.json.epochs, r.json.bundles, e.member_id, S.priv, e.admin_pub);
+    var added = r.json.epochs.map(function (x) { return x.epoch; }).filter(function (x) { return !e.keys[x]; });
+    var invite = null;
+    var last = r.json.epochs[r.json.epochs.length - 1];
+    if (last && last.invite_ct) {
+      try { invite = await agInviteOpen(S.roomId, last.epoch, keys[last.epoch], last.invite_ct); } catch (x2) { invite = null; }
+    }
+    e.keys = Object.assign({}, e.keys, keys);
+    if (invite) e.invite = invite;
+    saveEntry();
+    return added;
+  }
+  async function trySync() {
+    try {
+      var added = await syncKeys();
+      if (S.keyErr) { S.keyErr = null; banner(null); }
+      return added;
+    } catch (e) {
+      if (e.net || e.stopped) return [];
+      S.keyErr = e.message;
+      banner(e.message === "no_private_key"
+        ? "This browser lost its private key for the room, so it can't read messages sent after the key changed. Ask for a fresh link and join again."
+        : "The room's new key couldn't be verified (" + e.message + "), so new messages can't be read. Tell the room admin.");
+      return [];
+    }
+  }
+
+  async function loadRoster() {
+    var r = await api("GET", "/members");
+    if (r.status !== 200) { terminal(r); return false; }
+    var ver = await agVerifyRoster(S.roomId, r.json.members || [], S.entry.keys);
+    for (var i = 0; i < ver.length; i++) {
+      try { ver[i].fp = await agPubFp(ver[i].pubkey); } catch (e) { ver[i].fp = ""; }
+      if (!S.presence.has(ver[i].member_id) && ver[i].presence) S.presence.set(ver[i].member_id, ver[i].presence);
+      if (typeof ver[i].last_seen_s === "number") S.lastSeen.set(ver[i].member_id, Date.now() - ver[i].last_seen_s * 1000);
+    }
+    S.roster = ver;
+    S.rosterRev = r.json.member_rev;
+    S.byId = new Map(ver.map(function (m) { return [m.member_id, m]; }));
+    return true;
+  }
+  function active() { return S.roster.filter(function (m) { return m.status === "active"; }); }
+  function me() { return S.entry.member_id; }
+  function nameOf(id, fallback) {
+    if (id === me()) return S.entry.name;
+    var m = S.byId.get(id);
+    return (m && m.name) || fallback || "someone";
+  }
+
+  // ================================================================ messages
+
+  async function toItem(m) {
+    var it = { seq: m.seq, type: m.type, from: m.from, to: m.to, ts: m.ts, from_name: m.from_name, conv: "room", mine: m.from === me() };
+    if (m.type === "message") {
+      if (m.to) it.conv = m.from === me() ? m.to : m.from;
+      try { it.env = await agOpenMessage(S.roomId, m, ctxFor()); }
+      catch (e) { it.fail = e && e.message || "decrypt_failed"; }
+      it.mention = !it.mine && !!it.env && agMentionsMe(it.env, me(), S.entry.name);
+      return it;
+    }
+    var meta = m.meta || {};
+    var who = meta.member_id === me() ? "You" : String(meta.name || nameOf(meta.member_id, m.from_name));
+    if (m.type === "join") it.sys = (who === "You" ? "You joined the room" : who + " joined the room" + (meta.kind === "agent" ? " (Claude)" : ""));
+    else if (m.type === "leave") it.sys = who + " left the room";
+    else if (m.type === "kick") it.sys = who + " " + (who === "You" ? "were" : "was") + " removed from the room";
+    else if (m.type === "rotate") it.sys = "The room's security key was changed. Older invite links no longer work.";
+    else if (m.type === "created") it.sys = "Room created";
+    else if (m.type === "rename") {
+      var k = S.entry.keys[meta.epoch];
+      var t = null;
+      if (k && meta.title_ct) { try { t = await agTitleOpen(S.roomId, meta.epoch, k, meta.title_ct); } catch (e) { t = null; } }
+      it.newTitle = t;
+      it.sys = t !== null ? "The room was renamed to “" + t + "”" : "The room was renamed";
+    } else it.sys = null;
+    return it;
+  }
+
+  function addItems(list) {
+    var fresh = [];
+    list.forEach(function (it) {
+      if (!it || S.items.has(it.seq)) return;
+      S.items.set(it.seq, it);
+      S.list.push(it);
+      fresh.push(it);
+      if (it.seq < S.minSeq) S.minSeq = it.seq;
+    });
+    S.list.sort(function (a, b) { return a.seq - b.seq; });
+    return fresh;
+  }
+  function inConv(conv) { return S.list.filter(function (i) { return i.conv === conv && (i.type === "message" || i.sys); }); }
+  function readOf(conv) {
+    var r = S.entry.read || {};
+    return typeof r[conv] === "number" ? r[conv] : (S.entry.joined_seq || 0);
+  }
+  function unreadOf(conv) {
+    var n = 0, hot = false, rd = readOf(conv);
+    for (var i = 0; i < S.list.length; i++) {
+      var it = S.list[i];
+      if (it.conv !== conv || it.type !== "message" || it.mine || it.seq <= rd) continue;
+      n++;
+      if (it.mention || it.to) hot = true;
+    }
+    return { n: n, hot: hot };
+  }
+  function firstUnread(conv) {
+    var rd = readOf(conv);
+    for (var i = 0; i < S.list.length; i++) {
+      var it = S.list[i];
+      if (it.conv === conv && it.type === "message" && !it.mine && it.seq > rd) return it.seq;
+    }
+    return null;
+  }
+  function markRead(conv) {
+    if (document.hidden || !S.entry) return;
+    var mx = 0;
+    for (var i = 0; i < S.list.length; i++) if (S.list[i].conv === conv && S.list[i].seq > mx) mx = S.list[i].seq;
+    if (mx > readOf(conv)) {
+      S.entry.read = S.entry.read || {};
+      S.entry.read[conv] = mx;
+      saveEntry();
+    }
+  }
+
+  async function loadOlder() {
+    if (!isFinite(S.minSeq) || S.minSeq <= 1) { S.hasOlder = false; return; }
+    var r = await api("GET", "/messages?before=" + S.minSeq + "&limit=50");
+    if (r.status !== 200) { terminal(r); return; }
+    var items = [];
+    for (var i = 0; i < r.json.messages.length; i++) items.push(await toItem(r.json.messages[i]));
+    addItems(items);
+    S.hasOlder = r.json.messages.length >= 50 && S.minSeq > 1;
+  }
+
+  // ================================================================ rendering
+
+  // ---8<--- agentalk-render begin
+  //
+  // A deliberately small renderer: fenced blocks and inline spans, plus
+  // @mention highlighting. Every node is built from textContent, so markup in
+  // a message is shown as characters and can never become markup.
+  function renderBody(text) {
+    var frag = document.createDocumentFragment();
+    var parts = String(text).split("```");
+    for (var i = 0; i < parts.length; i++) {
+      if (i % 2 === 1) {
+        var body = parts[i];
+        var nl = body.indexOf("\n");
+        if (nl > -1 && !/\s/.test(body.slice(0, nl))) body = body.slice(nl + 1);
+        var pre = el("pre");
+        pre.dir = "ltr";
+        pre.appendChild(el("code", null, body.replace(/\n$/, "")));
+        frag.appendChild(pre);
+        var cb = el("button", "copy", "Copy");
+        cb.type = "button";
+        cb.addEventListener("click", function (t) {
+          return function () { copyText(t, this, "Copy"); };
+        }(body.replace(/\n$/, "")));
+        frag.appendChild(cb);
+      } else {
+        renderInline(parts[i], frag);
+      }
+    }
+    return frag;
+  }
+
+  function renderInline(text, frag) {
+    var chunks = String(text).split("`");
+    for (var i = 0; i < chunks.length; i++) {
+      if (i % 2 === 1 && chunks[i] !== "") {
+        var ic = el("code", "inline", chunks[i]);
+        ic.dir = "ltr";
+        frag.appendChild(ic);
+      } else {
+        var lines = chunks[i].split("\n");
+        for (var j = 0; j < lines.length; j++) {
+          if (j > 0) frag.appendChild(document.createElement("br"));
+          if (lines[j]) renderMentions(lines[j], frag);
+        }
+      }
+    }
+  }
+
+  function renderMentions(line, frag) {
+    var re = /(^|[^A-Za-z0-9._-])@([A-Za-z0-9][A-Za-z0-9._-]{0,31})/g;
+    var last = 0, m;
+    var myName = S.entry ? S.entry.name.toLowerCase() : "";
+    while ((m = re.exec(line))) {
+      var start = m.index + m[1].length;
+      var nm = m[2].replace(/[._-]+$/, "");
+      var known = S.roster.some(function (r) { return r.name.toLowerCase() === nm.toLowerCase(); });
+      if (!known) continue;
+      if (start > last) frag.appendChild(document.createTextNode(line.slice(last, start)));
+      frag.appendChild(el("span", "at" + (nm.toLowerCase() === myName ? " me" : ""), "@" + nm));
+      last = start + 1 + nm.length;
+      re.lastIndex = last;
+    }
+    if (last < line.length) frag.appendChild(document.createTextNode(line.slice(last)));
+  }
+  // ---8<--- agentalk-render end
+
+  function copyText(text, b, label) {
+    var done = function () {
+      if (!b) return;
+      b.textContent = "Copied";
+      setTimeout(function () { b.textContent = label || "Copy"; }, 1400);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text, done); });
+    } else fallbackCopy(text, done);
+  }
+  function fallbackCopy(text, done) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); done(); } catch (e) { /* ignore */ }
+    document.body.removeChild(ta);
+  }
+
+  var FILE_URLS = new Map(); // file id -> blob URL (images only)
+  async function fileBytes(f) {
+    var r = await api("GET", "/files/" + f.id, { binary: true });
+    if (r.status !== 200) throw new Error(r.status === 0 ? "Couldn't reach the server." : "This file isn't available any more.");
+    try { return await agFileOpen(S.roomId, f.id, f.k, r.bytes); }
+    catch (e) { throw new Error("This file couldn't be decrypted."); }
+  }
+  var IMG_RE = /^image\/(png|jpeg|gif|webp)$/;
+  function fileNode(f) {
+    var box = el("div", "file");
+    box.appendChild(el("span", "fname", String(f.name || "file")));
+    box.appendChild(el("span", "fsize", fmtSize(f.size)));
+    var btns = el("span", "fbtns");
+    var errl = el("div", "ferr");
+    errl.hidden = true;
+    var isImg = IMG_RE.test(String(f.mime || ""));
+    var showImg = function (url) {
+      var img = el("img");
+      img.alt = String(f.name || "image");
+      img.src = url;
+      box.appendChild(img);
+    };
+    if (isImg) {
+      if (FILE_URLS.has(f.id)) showImg(FILE_URLS.get(f.id));
+      else {
+        var sb = btn("btn", "Show image");
+        sb.addEventListener("click", async function () {
+          sb.disabled = true;
+          sb.textContent = "Loading…";
+          try {
+            var bytes = await fileBytes(f);
+            var url = URL.createObjectURL(new Blob([bytes], { type: String(f.mime) }));
+            FILE_URLS.set(f.id, url);
+            sb.remove();
+            showImg(url);
+          } catch (e) {
+            sb.disabled = false;
+            sb.textContent = "Show image";
+            errl.textContent = e.message;
+            errl.hidden = false;
+          }
+        });
+        btns.appendChild(sb);
+      }
+    }
+    var db = btn("btn", "Download");
+    db.addEventListener("click", async function () {
+      db.disabled = true;
+      db.textContent = "Decrypting…";
+      try {
+        var bytes = await fileBytes(f);
+        var url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+        var a = el("a");
+        a.href = url;
+        a.download = safeFileName(f.name);
+        a.hidden = true;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+        errl.hidden = true;
+      } catch (e) {
+        errl.textContent = e.message;
+        errl.hidden = false;
+      }
+      db.disabled = false;
+      db.textContent = "Download";
+    });
+    btns.appendChild(db);
+    box.appendChild(btns);
+    box.appendChild(errl);
+    return box;
+  }
+
+  function itemNodes(it, prev) {
+    var out = [];
+    if (!prev || dayKey(prev.ts) !== dayKey(it.ts)) out.push(el("div", "day", dayLabel(it.ts)));
+    if (S.dividerSeq !== null && it.seq === S.dividerSeq) out.push(el("div", "divider", "New messages"));
+    if (it.type !== "message") {
+      if (it.sys) out.push(el("div", "sys" + (it.presence ? " presence" : ""), it.sys));
+      return out;
+    }
+    var grouped = prev && prev.type === "message" && prev.from === it.from && it.ts - prev.ts < 5 * 60000 &&
+      dayKey(prev.ts) === dayKey(it.ts) && it.seq !== S.dividerSeq;
+    var n = el("div", "msg" + (grouped ? " cont" : "") + (it.mine ? " mine" : "") + (it.mention ? " mention" : ""));
+    n.dataset.seq = String(it.seq);
+    if (!grouped) {
+      var meta = el("div", "meta");
+      meta.appendChild(el("span", "name", nameOf(it.from, it.from_name)));
+      var m = S.byId.get(it.from);
+      if (m && m.kind === "agent") meta.appendChild(el("span", "badge", "Claude"));
+      var t = el("span", "time", fmtTime(it.ts));
+      try { t.title = new Date(it.ts).toLocaleString(); } catch (e) { /* ignore */ }
+      meta.appendChild(t);
+      n.appendChild(meta);
+    }
+    if (it.fail) {
+      n.appendChild(el("div", "body fail", it.fail === "no_pair_key"
+        ? "This private message can't be read in this browser (the sender's identity couldn't be verified)."
+        : "This message couldn't be decrypted."));
+    } else {
+      if (it.env.text) {
+        var b = el("div", "body");
+        b.dir = "auto";
+        b.appendChild(renderBody(it.env.text));
+        n.appendChild(b);
+      }
+      it.env.files.forEach(function (f) { n.appendChild(fileNode(f)); });
+    }
+    out.push(n);
+    return out;
+  }
+
+  function atBottom() { var l = $("log"); return l.scrollHeight - l.scrollTop - l.clientHeight < 80; }
+  function toBottom() { var l = $("log"); l.scrollTop = l.scrollHeight; }
+
+  function renderPane(keepOffset) {
+    var log = $("log");
+    var oldH = log.scrollHeight, oldTop = log.scrollTop;
+    var wasBottom = atBottom();
+    log.replaceChildren();
+    if (S.hasOlder) {
+      var ob = btn("btn older", "Load older messages");
+      ob.addEventListener("click", async function () {
+        ob.disabled = true;
+        ob.textContent = "Loading…";
+        await loadOlder();
+        renderPane(true);
+      });
+      log.appendChild(ob);
+    } else {
+      var peer = S.conv === "room" ? null : S.byId.get(S.conv);
+      log.appendChild(el("div", "start", peer
+        ? "This is the start of your private messages with " + peer.name + ". Only the two of you can read them."
+        : "This is the start of the room. Everyone in the room can read what's posted here, including earlier messages."));
+    }
+    var prev = null;
+    inConv(S.conv).forEach(function (it) {
+      itemNodes(it, prev).forEach(function (n) { log.appendChild(n); });
+      prev = it;
+    });
+    S.panePrev = prev;
+    if (keepOffset) log.scrollTop = log.scrollHeight - oldH + oldTop;
+    else if (wasBottom) toBottom();
+  }
+  function appendToPane(items) {
+    var log = $("log");
+    var stick = atBottom() || items.some(function (i) { return i.mine; });
+    var outOfOrder = S.panePrev && items.some(function (i) { return i.seq < S.panePrev.seq; });
+    if (outOfOrder) { renderPane(); if (stick) toBottom(); return; }
+    var prev = S.panePrev;
+    items.forEach(function (it) {
+      if (it.type !== "message" && !it.sys) return;
+      itemNodes(it, prev).forEach(function (n) { log.appendChild(n); });
+      prev = it;
+    });
+    S.panePrev = prev;
+    if (stick) toBottom();
+  }
+  function scrollToDivider() {
+    var d = $("log").querySelector(".divider");
+    if (d) d.scrollIntoView({ block: "center" });
+    else toBottom();
+  }
+
+  function renderHeader() {
+    var t = S.entry.title || "";
+    $("rtitle").textContent = t || "(untitled)";
+    var n = active().length;
+    $("rsub").textContent = n + (n === 1 ? " member" : " members") + " · you are " + S.entry.name + (S.entry.admin_seed ? " (admin)" : "");
+    updateTitle();
+  }
+  function updateTitle() {
+    if (!S.entry) return;
+    var total = unreadOf("room").n;
+    S.roster.forEach(function (m) { if (m.member_id !== me()) total += unreadOf(m.member_id).n; });
+    document.title = (total ? "(" + total + ") " : "") + (S.entry.title || "Room") + " · agentalk";
+  }
+
+  function countBadge(u) {
+    if (!u.n) return null;
+    return el("span", "count" + (u.hot ? " hot" : ""), u.n > 99 ? "99+" : String(u.n));
+  }
+  function renderSidebar() {
+    var convs = $("convs"), people = $("people");
+    var ru = unreadOf("room");
+    var rb = btn("conv" + (S.conv === "room" ? " sel" : "") + (ru.n ? " unread" : ""));
+    rb.appendChild(el("span", "hash", "#"));
+    rb.appendChild(el("span", "pname", "Room"));
+    var c = countBadge(ru);
+    if (c) rb.appendChild(c);
+    rb.setAttribute("aria-current", S.conv === "room" ? "true" : "false");
+    rb.addEventListener("click", function () { switchConv("room"); });
+    var li = el("li");
+    li.appendChild(rb);
+    convs.replaceChildren(li);
+
+    var withDms = new Set();
+    S.list.forEach(function (i) { if (i.type === "message" && i.to) withDms.add(i.conv); });
+    var list = S.roster.filter(function (m) { return m.status === "active" || withDms.has(m.member_id); });
+    list.sort(function (a, b) {
+      if (a.member_id === me()) return -1;
+      if (b.member_id === me()) return 1;
+      if ((a.status === "active") !== (b.status === "active")) return a.status === "active" ? -1 : 1;
+      return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1;
+    });
+    var items = list.map(function (m) {
+      var mine = m.member_id === me();
+      var u = mine ? { n: 0 } : unreadOf(m.member_id);
+      var b = btn("conv" + (S.conv === m.member_id ? " sel" : "") + (u.n ? " unread" : "") + (m.status !== "active" ? " gone" : ""));
+      var pres = m.status !== "active" ? "offline" : (mine ? (document.hidden ? "away" : "online") : (S.presence.get(m.member_id) || "offline"));
+      var dot = el("span", "dot " + pres);
+      b.appendChild(dot);
+      if (!mine && m.status === "active" && pres === "offline") {
+        var who = el("span", "who");
+        who.appendChild(el("span", "pname", m.name));
+        who.appendChild(el("span", "seen", seenLabel(m.member_id)));
+        b.appendChild(who);
+      } else b.appendChild(el("span", "pname", m.name));
+      if (m.kind === "agent") b.appendChild(el("span", "kind", "🤖 Claude"));
+      if (mine) b.appendChild(el("span", "you", "(you)"));
+      if (!m.verified && !mine) b.appendChild(el("span", "warnicon", "!"));
+      var cb = countBadge(u);
+      if (cb) b.appendChild(cb);
+      var label = m.name + (m.kind === "agent" ? ", Claude" : ", person") + (mine ? ", you" : "") + ", " +
+        (m.status !== "active" ? "left the room" : pres) + (m.verified ? "" : ", identity not verified") + (u.n ? ", " + u.n + " unread" : "");
+      b.setAttribute("aria-label", label);
+      b.title = (m.verified ? "Safety number: " + fmtFp(m.fp) : "Identity not verified: direct messages are off") + (m.status !== "active" ? " (left the room)" : "");
+      b.addEventListener("click", function () {
+        if (mine) showSafety(m);
+        else switchConv(m.member_id);
+      });
+      var l2 = el("li");
+      l2.appendChild(b);
+      return l2;
+    });
+    people.replaceChildren.apply(people, items);
+  }
+
+  // "offline · last seen 5m ago" for members without a live connection.
+  function seenLabel(id) {
+    var t = S.lastSeen.get(id);
+    if (!t) return "offline";
+    var s = Math.max(0, Math.round((Date.now() - t) / 1000));
+    var ago = s < 60 ? "just now" : s < 3600 ? Math.floor(s / 60) + "m ago" : s < 86400 ? Math.floor(s / 3600) + "h ago" : Math.floor(s / 86400) + "d ago";
+    return "offline · " + ago;
+  }
+  setInterval(function () { if (S.running && !document.hidden) renderSidebar(); }, 30000);
+
+  function renderPaneHead() {
+    var h = $("panehead");
+    var txt = el("div", "ph-text");
+    var extra = null;
+    if (S.conv === "room") {
+      txt.appendChild(el("div", "ph-title", "# Room"));
+      txt.appendChild(el("div", "ph-sub", "Everyone in the room sees these messages. Type @ to mention someone."));
+      if (!S.removed) extra = btn("btn", "Invite people", copyInvite);
+    } else {
+      var m = S.byId.get(S.conv);
+      txt.appendChild(el("div", "ph-title", "Private messages with " + (m ? m.name : "someone")));
+      if (!m) txt.appendChild(el("div", "ph-sub bad", "This person isn't in the room."));
+      else if (!m.verified) txt.appendChild(el("div", "ph-sub bad", "Their identity couldn't be verified, so private messages with them are turned off."));
+      else {
+        var s = el("div", "ph-sub");
+        s.appendChild(document.createTextNode((m.status !== "active" ? "They left the room. " : "Only you and " + m.name + " can read these. ") + "Safety number: "));
+        s.appendChild(el("span", "safety", fmtFp(m.fp)));
+        txt.appendChild(s);
+      }
+    }
+    h.replaceChildren(txt);
+    if (extra) h.appendChild(extra);
+  }
+
+  function setComposer() {
+    var ta = $("input"), send = $("send"), at = $("attach");
+    var ok = S.running || S.paused;
+    var reason = "";
+    if (S.conv !== "room") {
+      var m = S.byId.get(S.conv);
+      if (!m || m.status !== "active") { ok = false; reason = "This person has left the room."; }
+      else if (!m.verified) { ok = false; reason = "Private messages are off: their identity couldn't be verified."; }
+      else if (!S.priv) { ok = false; reason = "Private messages are off: this browser lost its private key."; }
+      ta.placeholder = "Message " + (m ? m.name : "") + " privately";
+    } else ta.placeholder = "Message the room";
+    if (S.removed) { ok = false; reason = ""; }
+    ta.disabled = !ok;
+    send.disabled = !ok || S.sending;
+    at.disabled = !ok || S.sending;
+    if (reason) hint(reason, true);
+    else if ($("hint").dataset.sticky === "conv") hint("");
+    $("hint").dataset.sticky = reason ? "conv" : "";
+  }
+  function hint(text, bad) {
+    var h = $("hint");
+    h.textContent = text || "";
+    h.className = "hint" + (bad ? " bad" : "");
+    h.dataset.sticky = "";
+  }
+  function banner(text) {
+    var b = $("banner");
+    b.textContent = text || "";
+    b.hidden = !text;
+  }
+  function announce(text) { $("announce").textContent = text; }
+
+  function renderAll() {
+    renderHeader();
+    renderSidebar();
+    renderPaneHead();
+    renderPane();
+    setComposer();
+  }
+
+  function switchConv(conv) {
+    S.conv = conv;
+    S.dividerSeq = firstUnread(conv);
+    acClose();
+    renderPaneHead();
+    renderPane();
+    scrollToDivider();
+    markRead(conv);
+    renderSidebar();
+    updateTitle();
+    setComposer();
+    closeDrawer();
+    if (window.matchMedia && window.matchMedia("(min-width: 721px)").matches) $("input").focus();
+  }
+
+  // ================================================================ room
+
+  async function openRoom(entry, priv) {
+    if (entry.admin_unseen) {
+      var held = priv || ((await idbGet(entry.room_id)) || {}).priv || null;
+      showCreated(entry, held, !!held);
+      return;
+    }
+    stopLoop();
+    S.entry = entry;
+    S.roomId = entry.room_id;
+    S.removed = false;
+    $("menubtn").disabled = false;
+    S.priv = priv || null;
+    if (!S.priv) { var rec = await idbGet(entry.room_id); S.priv = rec && rec.priv ? rec.priv : null; }
+    S.roster = []; S.byId = new Map(); S.dmKeys = new Map(); S.rosterRev = -1;
+    S.items = new Map(); S.list = []; S.minSeq = Infinity; S.hasOlder = false;
+    S.presence = new Map(); S.lastSeen = new Map(); S.presN = 0; S.conv = "room"; S.dividerSeq = null;
+    $("screen").hidden = true;
+    $("app").hidden = false;
+    banner(null);
+    $("rtitle").textContent = entry.title || "(untitled)";
+    $("rsub").textContent = "Loading…";
+    $("log").replaceChildren(el("div", "start", "Loading messages…"));
+
+    var info = await api("GET", "");
+    if (terminal(info)) return;
+    if (info.status !== 200) {
+      showMessage("Can't reach agentalk right now", plainError(info), retryButton());
+      return;
+    }
+    S.running = true;
+    await trySync();
+    await loadRoster();
+    if (!S.running) return;
+    if (!S.priv) banner("This browser lost its private key for this room. You can read the room, but private messages are off.");
+    var ij = info.json;
+    if (ij.title_ct && S.entry.keys[ij.title_epoch]) {
+      try { S.entry.title = await agTitleOpen(S.roomId, ij.title_epoch, S.entry.keys[ij.title_epoch], ij.title_ct); } catch (e) { /* keep */ }
+    }
+    saveEntry();
+    indexUpsert(S.roomId, S.entry.title);
+
+    var r = await api("GET", "/messages?limit=50");
+    if (r.status !== 200) { if (!terminal(r)) showMessage("Can't reach agentalk right now", plainError(r), retryButton()); return; }
+    var items = [];
+    for (var i = 0; i < r.json.messages.length; i++) items.push(await toItem(r.json.messages[i]));
+    addItems(items);
+    S.hasOlder = r.json.messages.length >= 50 && S.minSeq > 1;
+    // Page back until the first unread room message is on screen (bounded).
+    for (var pg = 0; pg < 5 && S.hasOlder && S.minSeq > readOf("room") + 1; pg++) await loadOlder();
+    S.cursor = r.json.last_seq || 0;
+    S.entry.cursor = S.cursor;
+    saveEntry();
+
+    S.dividerSeq = firstUnread("room");
+    renderAll();
+    scrollToDivider();
+    markRead("room");
+    renderSidebar();
+    updateTitle();
+    startLoop();
+    if (window.matchMedia && window.matchMedia("(min-width: 721px)").matches) $("input").focus();
+  }
+
+  // Terminal responses. Returns true when the room is over for this browser.
+  function terminal(r) {
+    if (!r || !S.entry) return false;
+    if (r.status === 401 && r.error === "unauthorized") {
+      stopLoop();
+      showMessage("This browser can't open the room any more", "Its saved access to the room was rejected. Open a fresh room link to join again.");
+      return true;
+    }
+    if (r.status === 403 && r.error === "member_removed") {
+      var kicked = r.json && r.json.reason === "kicked";
+      var id = S.roomId;
+      stopLoop();
+      S.removed = true;
+      lsSet(roomKey(id), { v: 2, room_id: id, removed: kicked ? "kicked" : (r.json && r.json.reason) || "removed", title: S.entry.title || "" });
+      indexRemove(id);
+      idbDel(id);
+      if (!$("app").hidden) {
+        banner(kicked ? "You were removed from this room. You can't read or send new messages." : "You left this room.");
+        setComposer();
+        renderPaneHead();
+        $("menubtn").disabled = true;
+        announce(kicked ? "You were removed from this room" : "You left this room");
+      } else {
+        showMessage(kicked ? "You were removed from this room" : "You left this room", "To come back, ask someone in the room for a fresh link.");
+      }
+      return true;
+    }
+    if (r.status === 404 && (r.error === "room_deleted" || r.error === "room_not_found")) {
+      stopLoop();
+      forgetRoom(S.roomId);
+      showMessage("This room was deleted", "Its admin deleted it, along with all of its messages.");
+      return true;
+    }
+    return false;
+  }
+
+  // ---------------------------------------------------------------- receive
+
+  function stopLoop() {
+    S.running = false;
+    S.loopId++;
+    if (S.ctl) { try { S.ctl.abort(); } catch (e) { /* ignore */ } }
+  }
+  function startLoop() {
+    S.running = true;
+    S.paused = false;
+    S.loopId++;
+    pollLoop(S.loopId);
+  }
+  // Abort the parked poll so the next one carries the current away flag.
+  function nudgeLoop() {
+    if (!S.running || S.paused) return;
+    S.loopId++;
+    var c = S.ctl;
+    pollLoop(S.loopId);
+    if (c) { try { c.abort(); } catch (e) { /* ignore */ } }
+  }
+  function setConn(ok) { $("conn").hidden = ok; }
+
+  async function pollLoop(myId) {
+    var failures = 0;
+    while (S.running && !S.paused && S.loopId === myId) {
+      var ctl = new AbortController();
+      S.ctl = ctl;
+      var timedOut = false;
+      var t = setTimeout(function () { timedOut = true; ctl.abort(); }, POLL_TIMEOUT_MS);
+      var r = await api("GET", "/poll?since=" + S.cursor + (document.hidden ? "&away=1" : ""), { signal: ctl.signal });
+      clearTimeout(t);
+      if (S.loopId !== myId || !S.running || S.paused) return;
+      if (r.status === 200) {
+        failures = 0;
+        setConn(true);
+        try { await onPoll(r.json); }
+        catch (e) { await sleep(1000); }
+        continue;
+      }
+      if (r.status === 0 && r.error === "aborted" && !timedOut) continue;
+      if (terminal(r)) return;
+      failures++;
+      setConn(false);
+      await sleep(Math.min(30000, 1000 * Math.pow(2, Math.min(failures, 5))));
+    }
+  }
+
+  async function onPoll(j) {
+    var needRoster = j.member_rev !== S.rosterRev;
+    if (j.epoch > agMaxEpoch(S.entry.keys)) { await trySync(); needRoster = true; }
+    if (needRoster) await loadRoster();
+    if (!S.running) return;
+    var items = [];
+    var msgs = j.messages || [];
+    for (var i = 0; i < msgs.length; i++) {
+      var m = msgs[i];
+      if (S.items.has(m.seq)) continue;
+      if (m.type === "message" && !m.to && m.epoch !== null && !S.entry.keys[m.epoch]) await trySync();
+      if (m.type === "message" && m.from && !S.byId.has(m.from)) await loadRoster();
+      if (m.type === "rotate") { await trySync(); await loadRoster(); }
+      if (!S.running) return;
+      var it = await toItem(m);
+      if (m.type === "rename" && it.newTitle !== null && it.newTitle !== undefined) {
+        S.entry.title = it.newTitle;
+        indexUpsert(S.roomId, it.newTitle);
+      }
+      items.push(it);
+    }
+    // Presence changes become a grey line in the room ("went offline" / "is
+    // back online"). Local only — never stored, so history stays clean.
+    // "away" (a hidden tab) still counts as here.
+    var top = S.cursor;
+    items.forEach(function (it) { if (it.seq > top) top = it.seq; });
+    if (typeof j.cursor === "number" && j.cursor > top) top = j.cursor;
+    (j.presence || []).forEach(function (p) {
+      if (typeof p.last_seen_s === "number") S.lastSeen.set(p.member_id, Date.now() - p.last_seen_s * 1000);
+      var prev = S.presence.get(p.member_id);
+      S.presence.set(p.member_id, p.state);
+      if (p.member_id === me() || prev === undefined) return;
+      var was = prev !== "offline", now = p.state !== "offline";
+      if (was === now) return;
+      S.presN++;
+      items.push({
+        seq: top + S.presN / 1e6, type: "presence", conv: "room", ts: Date.now(), from: p.member_id, mine: false,
+        sys: nameOf(p.member_id) + (now ? " is online" : " went offline"), presence: true
+      });
+    });
+    var fresh = addItems(items);
+    if (typeof j.cursor === "number" && j.cursor > S.cursor) S.cursor = j.cursor;
+    S.entry.cursor = S.cursor;
+    saveEntry();
+    var cur = fresh.filter(function (i) { return i.conv === S.conv; });
+    if (cur.length) appendToPane(cur);
+    if (!document.hidden) markRead(S.conv);
+    fresh.forEach(alertFor);
+    renderHeader();
+    renderSidebar();
+    renderPaneHead();
+    setComposer();
+  }
+
+  // ---------------------------------------------------------------- alerts
+
+  function alertFor(it) {
+    if (it.type !== "message" || it.mine) return;
+    var dm = !!it.to;
+    if (it.conv !== S.conv || document.hidden) announce(dm ? "New private message from " + nameOf(it.from) : it.mention ? "You were mentioned in the room" : "New message in the room");
+    if (!document.hidden) return;
+    var now = Date.now();
+    if (now - S.lastBlip > 8000) { S.lastBlip = now; blip(); }
+    if ((dm || it.mention) && S.notify && window.Notification && Notification.permission === "granted") {
+      // No names, titles or content: a notification shows on a lock screen.
+      try { new Notification("agentalk", { body: dm ? "New direct message" : "You were mentioned", tag: "agentalk-" + S.roomId }); } catch (e) { /* ignore */ }
+    }
+  }
+  // A synthesised tone: no audio asset to serve, nothing for the CSP to allow.
+  function blip() {
+    try {
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      var ctx = new Ctx();
+      var osc = ctx.createOscillator(), g = ctx.createGain();
+      osc.frequency.value = 660;
+      g.gain.setValueAtTime(0.0001, ctx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.06, ctx.currentTime + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.22);
+      osc.connect(g); g.connect(ctx.destination);
+      osc.start(); osc.stop(ctx.currentTime + 0.24);
+      setTimeout(function () { try { ctx.close(); } catch (e) { /* ignore */ } }, 500);
+    } catch (e) { /* ignore */ }
+  }
+
+  // ---------------------------------------------------------------- send
+
+  async function sendEnvelope(to, env, fileIds) {
+    env.mentions = agFindMentions(env.text || "", S.roster).filter(function (id) { return id !== me(); });
+    for (var attempt = 0; attempt < 2; attempt++) {
+      var sealed = await agSealMessage(S.roomId, ctxFor(), to, env);
+      var r = await api("POST", "/send", { json: { body: sealed.body, to: sealed.to, epoch: sealed.epoch, file_ids: fileIds } });
+      if (r.status === 200) return { seq: r.json.seq, epoch: sealed.epoch };
+      if (r.status === 409 && r.error === "stale_epoch" && attempt === 0) {
+        try { await syncKeys(); } catch (e) { throw new Error("The room's key changed and the new one couldn't be verified."); }
+        await loadRoster();
+        continue;
+      }
+      if (terminal(r)) return null;
+      throw new Error(plainError(r));
+    }
+    throw new Error("The room's key keeps changing. Please try again.");
+  }
+
+  async function doSend() {
+    if (S.sending || !S.running && !S.paused) return;
+    var ta = $("input");
+    var text = ta.value.trim();
+    if (!text && !S.pending.length) return;
+    if (text.length > MAX_TEXT) { hint("That message is too long. Please split it up.", true); return; }
+    var to = S.conv === "room" ? null : S.conv;
+    if (to) {
+      var p = S.byId.get(to);
+      if (!p || p.status !== "active" || !p.verified || !S.priv) { setComposer(); return; }
+    }
+    acClose();
+    S.sending = true;
+    setComposer();
+    var conv = S.conv;
+    try {
+      var files = [], fileIds = [];
+      for (var i = 0; i < S.pending.length; i++) {
+        var f = S.pending[i];
+        hint("Encrypting and uploading " + f.name + "…");
+        var bytes = new Uint8Array(await f.arrayBuffer());
+        var fid = agRandHex(8), fk = agRandHex(32);
+        var blob = await agFileSeal(S.roomId, fid, fk, bytes);
+        var up = await api("PUT", "/files/" + fid, { raw: blob });
+        if (up.status !== 200) { if (terminal(up)) return; throw new Error(plainError(up)); }
+        files.push({ id: fid, name: String(f.name || "file").slice(0, 200), size: bytes.length, mime: f.type || "application/octet-stream", k: fk });
+        fileIds.push(fid);
+      }
+      var env = { text: text };
+      if (files.length) env.files = files;
+      hint(files.length ? "Sending…" : "");
+      var res = await sendEnvelope(to, env, fileIds);
+      if (!res) return;
+      ta.value = "";
+      autoGrow();
+      S.pending = [];
+      renderChips();
+      hint("");
+      var it = {
+        seq: res.seq, type: "message", from: me(), to: to, ts: Date.now(), from_name: S.entry.name, conv: conv, mine: true,
+        env: { text: text, mentions: env.mentions, files: files }, mention: false
+      };
+      var fresh = addItems([it]);
+      if (fresh.length && conv === S.conv) appendToPane(fresh);
+      markRead(conv);
+      renderSidebar();
+    } catch (e) {
+      hint(e && e.message ? e.message : "That didn't send. Please try again.", true);
+    } finally {
+      S.sending = false;
+      setComposer();
+      if (!ta.disabled) ta.focus();
+    }
+  }
+
+  function renderChips() {
+    var c = $("chips");
+    c.hidden = !S.pending.length;
+    c.replaceChildren.apply(c, S.pending.map(function (f, i) {
+      var chip = el("span", "chip");
+      chip.appendChild(el("span", null, String(f.name) + " (" + fmtSize(f.size) + ")"));
+      var x = btn("", "×", function () { S.pending.splice(i, 1); renderChips(); });
+      x.setAttribute("aria-label", "Remove " + String(f.name));
+      chip.appendChild(x);
+      return chip;
+    }));
+  }
+  function onFiles() {
+    var input = $("file");
+    var list = Array.prototype.slice.call(input.files || []);
+    input.value = "";
+    var tooBig = list.filter(function (f) { return f.size > MAX_FILE; });
+    list = list.filter(function (f) { return f.size <= MAX_FILE && f.size > 0; });
+    S.pending = S.pending.concat(list).slice(0, 10);
+    renderChips();
+    if (tooBig.length) hint(tooBig.length === 1 ? "“" + tooBig[0].name + "” is bigger than 10 MB, so it can't be sent." : tooBig.length + " files are bigger than 10 MB and were skipped.", true);
+    $("input").focus();
+  }
+
+  function autoGrow() {
+    var ta = $("input");
+    ta.style.height = "auto";
+    ta.style.height = Math.min(ta.scrollHeight + 2, 160) + "px";
+  }
+
+  // ---------------------------------------------------------------- @mentions
+
+  function acUpdate() {
+    var ta = $("input");
+    var pos = ta.selectionStart;
+    if (pos !== ta.selectionEnd) return acClose();
+    var before = ta.value.slice(0, pos);
+    var m = /(^|[^A-Za-z0-9._-])@([A-Za-z0-9._-]{0,32})$/.exec(before);
+    if (!m) return acClose();
+    var q = m[2].toLowerCase();
+    var list = active().filter(function (x) { return x.member_id !== me() && x.name.toLowerCase().indexOf(q) === 0; }).slice(0, 8);
+    if (!list.length) return acClose();
+    var keep = S.ac && S.ac.list.length === list.length ? Math.min(S.ac.idx, list.length - 1) : 0;
+    S.ac = { list: list, idx: keep, start: pos - m[2].length - 1, end: pos };
+    acRender();
+  }
+  function acRender() {
+    var box = $("ac");
+    box.hidden = false;
+    box.replaceChildren.apply(box, S.ac.list.map(function (m, i) {
+      var b = btn(i === S.ac.idx ? "on" : "");
+      b.setAttribute("role", "option");
+      b.setAttribute("aria-selected", i === S.ac.idx ? "true" : "false");
+      b.appendChild(el("span", null, "@" + m.name));
+      if (m.kind === "agent") b.appendChild(el("span", "kind", "🤖 Claude"));
+      b.addEventListener("mousedown", function (e) { e.preventDefault(); acPick(i); });
+      return b;
+    }));
+  }
+  function acPick(i) {
+    var ta = $("input");
+    var m = S.ac.list[i];
+    var ins = "@" + m.name + " ";
+    ta.value = ta.value.slice(0, S.ac.start) + ins + ta.value.slice(S.ac.end);
+    var p = S.ac.start + ins.length;
+    ta.setSelectionRange(p, p);
+    acClose();
+    ta.focus();
+  }
+  function acClose() { S.ac = null; $("ac").hidden = true; }
+
+  // ---------------------------------------------------------------- dialogs
+
+  // A small modal built from DOM nodes. Resolves with the input's value (or
+  // true) on OK, null on cancel / Escape.
+  function modal(o) {
+    return new Promise(function (resolve) {
+      var d = $("dlg");
+      if (S.dlgDone) S.dlgDone(null);
+      var box = el("div", "dlgbox");
+      var h = el("h2", null, o.title);
+      h.id = "dlg-t";
+      box.appendChild(h);
+      (o.body || []).forEach(function (b) { box.appendChild(typeof b === "string" ? el("p", null, b) : b); });
+      var input = null, err = el("div", "err");
+      if (o.input) {
+        var l = el("label", null, o.input.label);
+        l.htmlFor = "dlg-in";
+        input = el("input");
+        input.type = "text";
+        input.id = "dlg-in";
+        input.maxLength = o.input.max || 80;
+        input.value = o.input.value || "";
+        input.spellcheck = false;
+        input.setAttribute("dir", "auto");
+        box.appendChild(l);
+        box.appendChild(input);
+      }
+      var closed = false;
+      var done = function (v) {
+        if (closed) return;
+        closed = true;
+        if (S.dlgDone === done) S.dlgDone = null;
+        d.removeEventListener("cancel", onCancel);
+        if (d.open) d.close();
+        resolve(v);
+      };
+      var onCancel = function (e) { if (o.locked) { e.preventDefault(); return; } done(null); };
+      d.addEventListener("cancel", onCancel);
+      S.dlgDone = done;
+      if (o.build) o.build(box, done);
+      box.appendChild(err);
+      var row = el("div", "dlgrow");
+      if (o.cancel !== false && !o.locked) row.appendChild(btn("btn", o.cancel || "Cancel", function () { done(null); }));
+      var ok = null;
+      if (o.ok) {
+        ok = btn("btn " + (o.danger ? "danger" : "primary"), o.ok, function () {
+          var v = input ? input.value : true;
+          var why = o.validate ? o.validate(v) : null;
+          if (why) { err.textContent = why; return; }
+          done(v);
+        });
+        row.appendChild(ok);
+        if (input) onEnter(input, function () { ok.click(); });
+      }
+      if (row.childNodes.length) box.appendChild(row);
+      d.replaceChildren(box);
+      d.showModal();
+      if (input) { input.focus(); input.select(); }
+      else if (ok) ok.focus();
+      if (o.onOpen) o.onOpen(done);
+    });
+  }
+  function busy(text) {
+    var closer = null;
+    modal({ title: text, body: ["One moment…"], locked: true, cancel: false, onOpen: function (done) { closer = done; } });
+    return function () { if (closer) closer(null); };
+  }
+  function linkModal(title, text, link) {
+    var code = el("code", "linktext", link);
+    return modal({
+      title: title, body: [text, code], cancel: "Close",
+      build: function (box) {
+        var b = btn("btn primary", "Copy link");
+        b.addEventListener("click", function () { copyText(link, b, "Copy link"); });
+        var p = el("p");
+        p.appendChild(b);
+        box.appendChild(p);
+      }
+    });
+  }
+  function showSafety(m) {
+    modal({
+      title: "Your safety number",
+      body: [
+        el("p", "safety", fmtFp(m.fp)),
+        "Others in the room see this number next to your name. If it matches on their screen too, nobody is listening in on your private messages."
+      ],
+      cancel: "Close"
+    });
+  }
+
+  // ---------------------------------------------------------------- menu
+
+  function closeMenu() { $("menu").hidden = true; $("menubtn").setAttribute("aria-expanded", "false"); }
+  function openMenu() {
+    var menu = $("menu");
+    var items = [];
+    var add = function (label, fn, cls) {
+      var b = btn(cls || "", label, function () { closeMenu(); fn(); });
+      b.setAttribute("role", "menuitem");
+      items.push(b);
+    };
+    add("Copy invite link", copyInvite);
+    add(S.notify ? "Turn off notifications" : "Turn on notifications", toggleNotify);
+    if (S.entry.admin_seed) {
+      items.push(el("hr"));
+      items.push(el("div", "msec", "Admin"));
+      add("Rename room", renameRoom);
+      add("Remove someone", removeSomeone);
+      add("Change the room key", function () { rotateFlow(null); });
+      add("Delete room", deleteRoom, "danger");
+    }
+    items.push(el("hr"));
+    add("Leave room", leaveRoom, "danger");
+    menu.replaceChildren.apply(menu, items);
+    menu.hidden = false;
+    $("menubtn").setAttribute("aria-expanded", "true");
+    var first = menu.querySelector("button");
+    if (first) first.focus();
+  }
+
+  function inviteLink() {
+    var e = S.entry;
+    var mx = agMaxEpoch(e.keys);
+    if (!e.invite || mx < 0) return null;
+    return agInviteLink(location.origin, S.roomId, e.invite, e.keys[mx], e.admin_fp);
+  }
+  async function copyInvite() {
+    await trySync();
+    var link = inviteLink();
+    if (!link) {
+      modal({ title: "No invite link available", body: ["This browser doesn't have the room's current invite link. Ask the room admin for a fresh one."], cancel: "Close" });
+      return;
+    }
+    copyText(link, null);
+    linkModal("Invite people", "Send this link to the people and Claude sessions you want in the room. Anyone who has it can join and read the room's history, so share it only with people you trust.", link);
+  }
+
+  async function toggleNotify() {
+    if (!window.Notification) {
+      modal({ title: "Notifications aren't available", body: ["This browser doesn't support notifications. The tab title still shows how many messages you haven't read."], cancel: "Close" });
+      return;
+    }
+    if (S.notify) { S.notify = false; lsSet(NOTIFY_KEY, 0); return; }
+    var p = Notification.permission;
+    if (p !== "granted") { try { p = await Notification.requestPermission(); } catch (e) { p = "denied"; } }
+    if (p === "granted") {
+      S.notify = true;
+      lsSet(NOTIFY_KEY, 1);
+      blip();
+      modal({ title: "Notifications are on", body: ["You'll get a notification when someone @mentions you or sends you a private message while this tab is in the background. Notifications never show names or message text."], cancel: "OK" });
+    } else {
+      modal({ title: "Notifications are blocked", body: ["Your browser blocked notifications for this site. You can allow them in the browser's site settings."], cancel: "Close" });
+    }
+  }
+
+  async function leaveRoom() {
+    var body = ["You'll stop getting messages, and this browser will forget the room. To come back you'll need a new invite link."];
+    if (S.entry.admin_seed) body.push("You're the admin. Keep your admin link if you still want to manage the room later.");
+    var ok = await modal({ title: "Leave this room?", body: body, ok: "Leave room", danger: true });
+    if (!ok) return;
+    var r = await api("POST", "/leave");
+    if (r.status !== 200 && r.status !== 403 && r.status !== 404) {
+      modal({ title: "Couldn't leave the room", body: [plainError(r)], cancel: "Close" });
+      return;
+    }
+    var id = S.roomId;
+    stopLoop();
+    await forgetRoom(id);
+    S.entry = null;
+    showMessage("You left the room", "This browser has forgotten it.");
+  }
+
+  // ---------------------------------------------------------------- admin
+
+  async function adminCtx() {
+    var a = await agAdminDerive(S.roomId, S.entry.admin_seed);
+    var r = await req("GET", "/rooms/" + S.roomId + "/admin/keyring", { headers: { "x-agentalk-admin": a.auth } });
+    if (r.status !== 200) throw new Error(plainError(r));
+    var ring;
+    try { ring = await agKeyringOpen(S.roomId, a.wrap, r.json.admin_keyring_ct); }
+    catch (e) { throw new Error("The admin link stored in this browser couldn't unlock the room's keys."); }
+    return { a: a, ring: ring };
+  }
+
+  async function renameRoom() {
+    var t = await modal({
+      title: "Rename room", input: { label: "Room name", value: S.entry.title || "", max: 80 }, ok: "Rename",
+      validate: function (v) { return cleanTitle(v) ? null : "Please type a name."; }
+    });
+    if (t === null) return;
+    var title = cleanTitle(t);
+    var close = busy("Renaming…");
+    try {
+      for (var attempt = 0; attempt < 2; attempt++) {
+        var c = await adminCtx();
+        var ct = await agTitleSeal(S.roomId, c.ring.epoch, c.ring.keys[c.ring.epoch], title);
+        var r = await req("POST", "/rooms/" + S.roomId + "/admin/rename", { headers: { "x-agentalk-admin": c.a.auth }, json: { title_ct: ct, epoch: c.ring.epoch } });
+        if (r.status === 409 && r.error === "stale_epoch" && attempt === 0) continue;
+        if (r.status !== 200) throw new Error(plainError(r));
+        S.entry.title = title;
+        saveEntry();
+        indexUpsert(S.roomId, title);
+        renderHeader();
+        break;
+      }
+      close();
+    } catch (e) {
+      close();
+      modal({ title: "Couldn't rename the room", body: [e.message], cancel: "Close" });
+    }
+  }
+
+  async function removeSomeone() {
+    var others = active().filter(function (m) { return m.member_id !== me(); });
+    if (!others.length) {
+      modal({ title: "Nobody to remove", body: ["You're the only one in the room."], cancel: "Close" });
+      return;
+    }
+    var pick = await modal({
+      title: "Remove someone", body: ["Who should be removed? They lose access right away."],
+      build: function (box, done) {
+        var list = el("div", "picklist");
+        others.forEach(function (m) {
+          var b = btn("", null, function () { done(m.member_id); });
+          b.appendChild(el("span", "pname", m.name));
+          if (m.kind === "agent") b.appendChild(el("span", "kind", "🤖 Claude"));
+          list.appendChild(b);
+        });
+        box.appendChild(list);
+      }
+    });
+    if (!pick || pick === true) return;
+    var m = S.byId.get(pick);
+    var ok = await modal({
+      title: "Remove " + (m ? m.name : "this member") + "?",
+      body: ["They'll lose access to the room right away, including everything posted from now on.",
+        "The invite link will change. Everyone still in the room keeps working, but new people will need the new link."],
+      ok: "Remove", danger: true
+    });
+    if (!ok) return;
+    rotateFlow(pick);
+  }
+
+  async function rotateFlow(kickId) {
+    if (!kickId) {
+      var ok = await modal({
+        title: "Change the room key?",
+        body: ["Do this if an invite link was shared with someone it shouldn't have been. Everyone in the room keeps access, but the old invite link stops working."],
+        ok: "Change key"
+      });
+      if (!ok) return;
+    }
+    var close = busy(kickId ? "Removing…" : "Changing the key…");
+    try {
+      var kick = kickId ? [kickId] : [];
+      var done = null;
+      for (var attempt = 0; attempt < 3 && !done; attempt++) {
+        var c = await adminCtx();
+        var r = await api("GET", "/members");
+        if (r.status !== 200) { if (terminal(r)) { close(); return; } throw new Error(plainError(r)); }
+        var roster = await agVerifyRoster(S.roomId, r.json.members, c.ring.keys);
+        if (kickId && !roster.some(function (x) { return x.member_id === kickId && x.status === "active"; })) throw new Error("That person already left the room.");
+        var bad = roster.filter(function (x) { return x.status === "active" && kick.indexOf(x.member_id) < 0 && !x.verified; });
+        if (bad.length) throw new Error("These members' identities couldn't be verified, so the key can't be handed to them: " + bad.map(function (x) { return x.name; }).join(", ") + ". Remove them as well.");
+        var rot = await agBuildRotation(S.roomId, c.ring, c.a.wrap, roster, kick, null);
+        var res = await req("POST", "/rooms/" + S.roomId + "/admin/rotate", { headers: { "x-agentalk-admin": c.a.auth }, json: rot.body });
+        if (res.status === 409 && (res.error === "roster_changed" || res.error === "stale_epoch")) continue;
+        if (res.status !== 200) throw new Error(plainError(res));
+        done = rot;
+      }
+      if (!done) throw new Error("People kept joining or leaving while the key was changing. Please try again.");
+      S.entry.keys = Object.assign({}, S.entry.keys, done.ring.keys);
+      S.entry.invite = done.invite;
+      saveEntry();
+      await loadRoster();
+      close();
+      renderHeader();
+      renderSidebar();
+      if (kickId && S.conv === kickId) switchConv("room");
+      linkModal(kickId ? "Removed. Here's the new invite link" : "Key changed. Here's the new invite link",
+        "The old invite link no longer works. People still in the room got the new key automatically. Send this link to anyone new.", inviteLink());
+    } catch (e) {
+      close();
+      modal({ title: kickId ? "Couldn't remove them" : "Couldn't change the key", body: [e.message], cancel: "Close" });
+    }
+  }
+
+  async function deleteRoom() {
+    var title = S.entry.title || "";
+    var v = await modal({
+      title: "Delete this room for everyone?",
+      body: ["This erases the room and all of its messages and files for every member. It can't be undone."],
+      input: { label: title ? "Type the room's name (" + title + ") or the word delete to confirm" : "Type delete to confirm", value: "", max: 80 },
+      ok: "Delete room", danger: true,
+      validate: function (x) {
+        x = String(x || "").trim();
+        return (x.toLowerCase() === "delete" || (title && x === title)) ? null : "That doesn't match.";
+      }
+    });
+    if (v === null) return;
+    var close = busy("Deleting…");
+    try {
+      var a = await agAdminDerive(S.roomId, S.entry.admin_seed);
+      var r = await req("DELETE", "/rooms/" + S.roomId, { headers: { "x-agentalk-admin": a.auth } });
+      if (r.status !== 200) throw new Error(plainError(r));
+      close();
+      var id = S.roomId;
+      stopLoop();
+      await forgetRoom(id);
+      S.entry = null;
+      showMessage("Room deleted", "The room and all of its messages are gone.");
+    } catch (e) {
+      close();
+      modal({ title: "Couldn't delete the room", body: [e.message], cancel: "Close" });
+    }
+  }
+
+  // ---------------------------------------------------------------- drawer
+
+  function openDrawer() { $("side").classList.add("open"); $("scrim").classList.add("open"); $("navbtn").setAttribute("aria-expanded", "true"); }
+  function closeDrawer() { $("side").classList.remove("open"); $("scrim").classList.remove("open"); $("navbtn").setAttribute("aria-expanded", "false"); }
+
+  // ---------------------------------------------------------------- visibility
+
+  // An open background tab holds a long-poll forever. After 15 hidden
+  // minutes stop polling; coming back resumes from the saved cursor.
+  function onVisibility() {
+    if (!S.entry || $("app").hidden) return;
+    if (document.hidden) {
+      clearTimeout(S.hideTimer);
+      S.hideTimer = setTimeout(function () {
+        if (!document.hidden || !S.running) return;
+        S.paused = true;
+        S.loopId++;
+        if (S.ctl) { try { S.ctl.abort(); } catch (e) { /* ignore */ } }
+      }, IDLE_PAUSE_MS);
+      nudgeLoop();
+      return;
+    }
+    clearTimeout(S.hideTimer);
+    if (S.paused && S.running) { S.paused = false; S.loopId++; pollLoop(S.loopId); }
+    else nudgeLoop();
+    var fu = firstUnread(S.conv);
+    if (fu !== null) { S.dividerSeq = fu; renderPane(); scrollToDivider(); }
+    markRead(S.conv);
+    renderSidebar();
+    updateTitle();
+  }
+
+  // ---------------------------------------------------------------- wiring
+
+  document.addEventListener("DOMContentLoaded", function () {
+    var ta = $("input");
+    $("send").addEventListener("click", doSend);
+    ta.addEventListener("keydown", function (e) {
+      if (S.ac) {
+        if (e.key === "ArrowDown") { e.preventDefault(); S.ac.idx = (S.ac.idx + 1) % S.ac.list.length; acRender(); return; }
+        if (e.key === "ArrowUp") { e.preventDefault(); S.ac.idx = (S.ac.idx - 1 + S.ac.list.length) % S.ac.list.length; acRender(); return; }
+        if ((e.key === "Enter" || e.key === "Tab") && !e.isComposing) { e.preventDefault(); acPick(S.ac.idx); return; }
+        if (e.key === "Escape") { e.preventDefault(); acClose(); return; }
+      }
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); doSend(); }
+    });
+    ta.addEventListener("input", function () { autoGrow(); acUpdate(); });
+    ta.addEventListener("click", acUpdate);
+    ta.addEventListener("blur", function () { setTimeout(acClose, 150); });
+    $("attach").addEventListener("click", function () { $("file").click(); });
+    $("file").addEventListener("change", onFiles);
+    $("menubtn").addEventListener("click", function (e) {
+      e.stopPropagation();
+      if ($("menu").hidden) openMenu(); else closeMenu();
+    });
+    document.addEventListener("click", function (e) {
+      if (!$("menu").hidden && !$("menu").contains(e.target)) closeMenu();
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") { if (!$("menu").hidden) { closeMenu(); $("menubtn").focus(); } closeDrawer(); }
+    });
+    $("navbtn").addEventListener("click", function () { if ($("side").classList.contains("open")) closeDrawer(); else openDrawer(); });
+    $("scrim").addEventListener("click", closeDrawer);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", function () { if (S.entry && !$("app").hidden) { markRead(S.conv); renderSidebar(); updateTitle(); } });
+    // Back from the bfcache: JS was frozen and the long-poll died silently.
+    window.addEventListener("pageshow", function (e) { if (e.persisted && S.running) { S.paused = false; S.loopId++; pollLoop(S.loopId); } });
+    boot();
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,5 +1,5 @@
 [Unit]
-Description=agentalk bridge (LLM-first agent-to-agent HTTP bridge)
+Description=agentalk bridge (persistent encrypted rooms for Claude sessions and people)
 Documentation=https://agentalk.dev
 After=network-online.target
 Wants=network-online.target
@@ -10,7 +10,14 @@ User=agentalk
 Group=agentalk
 WorkingDirectory=/opt/agentalk
 EnvironmentFile=/etc/agentalk/env
-ExecStart=/usr/bin/node /opt/agentalk/dist/bridge/index.js
+# Rooms live in SQLite + a files/ dir under /var/lib/agentalk. ProtectSystem=strict
+# makes the rest of the filesystem read-only, so the state directory must be
+# declared here or the first write fails.
+StateDirectory=agentalk
+StateDirectoryMode=0700
+Environment=DATA_DIR=/var/lib/agentalk
+# node:sqlite still prints an ExperimentalWarning on every start.
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning /opt/agentalk/dist/bridge/index.js
 Restart=on-failure
 RestartSec=5
 StandardOutput=journal
