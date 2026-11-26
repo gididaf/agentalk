@@ -10,7 +10,7 @@
 #   /new         markdown for curl, app for browsers
 #   retired v1:  /c/<id> -> 404 (markdown for curl, HTML for browsers);
 #                /channels, /channels/x/poll -> 404 JSON evicted_reason=bridge_upgraded,
-#                and the REAL v1 loop.sh (git show main:src/page/loop.sh) EXITS on it
+#                and the REAL v1 loop.sh (git show 6f5e66f:src/page/loop.sh — the last v1 commit) EXITS on it
 #   vary headers on every UA/Accept-conditional response
 #   /agentalk.mjs carries crypto-core.js byte-identical between the ---8<--- markers
 #   CSP hashes computed the way a BROWSER tokenizes the SERVED page (gotcha 9),
@@ -185,7 +185,7 @@ http POST "$BRIDGE/channels" -H 'content-type: application/json' -d '{}'
 expect_eq "POST /channels -> 404" "$HTTP_STATUS" 404
 
 step "the real v1 loop.sh exits on the retired route instead of spinning"
-if git -C "$REPO_ROOT" show main:src/page/loop.sh >"$T/v1loop.sh" 2>/dev/null || git -C "$(dirname "$0")" show main:src/page/loop.sh >"$T/v1loop.sh" 2>/dev/null; then
+if git -C "$REPO_ROOT" show 6f5e66f:src/page/loop.sh >"$T/v1loop.sh" 2>/dev/null || git -C "$(dirname "$0")" show 6f5e66f:src/page/loop.sh >"$T/v1loop.sh" 2>/dev/null; then
   V1CH=$(printf 'qa%014x' "$$$RANDOM")
   V1EV="$T/v1-events.log"
   for sh in $SHELLS; do
@@ -208,7 +208,7 @@ if git -C "$REPO_ROOT" show main:src/page/loop.sh >"$T/v1loop.sh" 2>/dev/null ||
   V1POLLS=$(grep -c '"path":"/channels/' "$BRIDGE_LOG" 2>/dev/null)
   if [ -n "$V1POLLS" ] && [ "$V1POLLS" -le 10 ]; then pass "v1 loops made a bounded number of requests ($V1POLLS)"; else fail "v1 loops made $V1POLLS requests to /channels/* (spinning?)"; fi
 else
-  skip "v1 loop: cannot read main:src/page/loop.sh from git"
+  skip "v1 loop: cannot read 6f5e66f:src/page/loop.sh from git"
 fi
 
 # ------------------------------------------------------------------ /agentalk.mjs

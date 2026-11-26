@@ -529,9 +529,25 @@ async function bootstrapJoin(linkStr, name) {
     );
   }
   if (!name && L.name && !nameCheck(L.name)) name = L.name;
+  // This machine is already a member of the room: REJOIN as that member,
+  // whatever name this session picked. A new session picks its own name, so
+  // matching on the name alone turned every new session into a new member and
+  // filled rooms with ghosts. Only when every identity this machine has there
+  // is live in another session right now does this become a separate member.
+  const mine = allEntries().filter((e) => e.room_id === L.room_id && !e.removed);
+  if (mine.length) {
+    const exact = mine.find((e) => e.name === name);
+    const pick = exact && !loopRunning(exact) ? exact : pickIdle(mine);
+    if (pick) {
+      if (L.admin_seed && !pick.admin_seed) updateEntry(pick, (c) => (c.admin_seed = L.admin_seed));
+      if (name && pick.name !== name) {
+        info("agentalk: NOTE rejoining as existing member name=" + pick.name + " (this machine is already in this room; the name " + clean(name, 40) + " was not used)");
+      }
+      return openEntry(pick);
+    }
+    info("agentalk: NOTE joining as a separate member: this machine's identity in this room is live in another session");
+  }
   requireName(name);
-  const existing = allEntries().find((e) => e.room_id === L.room_id && e.name === name && !e.removed);
-  if (existing) return bootstrapOpen(L.room_id, name);
 
   let invite = L.invite;
   let key = L.key;
@@ -629,10 +645,22 @@ async function bootstrapJoin(linkStr, name) {
   printNext(entry, "join", sp, {});
 }
 
+// The identity to reuse: one whose receiver is not running in another
+// session. Same project folder first, then the most recently active.
+function pickIdle(list) {
+  const idle = list.filter((e) => !loopRunning(e));
+  if (!idle.length) return null;
+  const cwd = process.cwd();
+  idle.sort((a, b) => (b.cwd === cwd) - (a.cwd === cwd) || (b.last_active || 0) - (a.last_active || 0));
+  return idle[0];
+}
+
 function matchRooms(q, name) {
   const s = String(q).trim().toLowerCase();
   let list = allEntries().filter((e) => !e.removed);
-  if (name) list = list.filter((e) => e.name === name);
+  // A name narrows the search only when it matches; a new session may well
+  // have picked a different one than this machine used in that room.
+  if (name && list.some((e) => e.name === name)) list = list.filter((e) => e.name === name);
   const exact = list.filter((e) => e.room_id === s || (e.title || "").toLowerCase() === s);
   if (exact.length) return exact;
   return list.filter(
@@ -661,13 +689,22 @@ async function bootstrapOpen(q, name) {
     } else info("This machine is not in any room yet. Ask your user for the room link, or create a room.");
     process.exit(3);
   }
+  const roomIds = [...new Set(hits.map((e) => e.room_id))];
+  if (roomIds.length === 1 && hits.length > 1) {
+    // One room, several identities on this machine: take an idle one.
+    const pick = hits.find((e) => e.name === name && !loopRunning(e)) || pickIdle(hits) || hits[0];
+    return openEntry(pick);
+  }
   if (hits.length > 1) {
     info("agentalk: ROOM_AMBIGUOUS query=" + clean(q, 60) + " matches=" + hits.length);
     printRoomList(hits);
     info("Ask your user which one, then re-run with AGENTALK_ROOM=<room id> (and AGENTALK_NAME=<name> if the same room is listed twice).");
     process.exit(3);
   }
-  const entry = hits[0];
+  return openEntry(hits[0]);
+}
+
+async function openEntry(entry) {
   const me = await api(entry, "GET", "");
   if (me.status === 403) {
     updateEntry(entry, (c) => (c.removed = me.json.reason || "removed"));

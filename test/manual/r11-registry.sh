@@ -239,14 +239,16 @@ rm -f "$PIDF"
 
 # ------------------------------------------------------------------ two names, one machine
 step "two names in one room on one machine"
+# A second identity is only created while the first one is LIVE in another
+# session; an idle one is reused (r14 check 7). So run qa-alpha's loop first.
+loop_start r1 240 zsh
+wait_for "$(loopout r1)" 'CATCHUP ' 15 || true
 boot_in a2 "$HA" bash AGENTALK_NAME=qa-alpha-two AGENTALK_LINK="$LINK1"
 expect_match "second identity joins (mode=join)" "$(mode_of "$OUT_a2")" "room=$R1 name=qa-alpha-two mode=join"
 [ "$ENV_a2" != "$ENV_r1" ] && pass "separate session env files" || fail "separate session env files"
 expect_eq "two registry files for room 1 in one home" "$(ls "$HA"/rooms/"$R1"~*.json | wc -l)" 2
 [ "$(member_id a2)" != "$(member_id r1)" ] && pass "distinct member ids" || fail "distinct member ids"
-loop_start r1 240 zsh
 loop_start a2 240 bash
-wait_for "$(loopout r1)" 'CATCHUP ' 15 || true
 wait_for "$(loopout a2)" 'CATCHUP ' 15 || true
 expect_eq "both loops run (no FATAL)" "$(cat "$(loopout r1)" "$(loopout a2)" | grep -c FATAL)" 0
 as b -- agentalk_dm qa-alpha-two "dm-for-two only" >/dev/null

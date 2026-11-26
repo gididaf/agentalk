@@ -12,6 +12,10 @@
 #   4. agentalk_history on a deleted room printed "ERROR internal …" instead of
 #      a HISTORY_FAILED line.
 #   5. A member who joined but never connected showed as "away", not "offline".
+#   7. A new session joining a room this machine is already in (with the link
+#      and a DIFFERENT name) became a new member every time -> rooms filled
+#      with ghosts. It must rejoin as the existing member when that member is
+#      idle, and become a separate member only while the existing one is live.
 #   6. A receiver whose Claude session was killed (Ctrl+C) lived on as an
 #      orphan and kept the member "online" for ever. It must exit within
 #      seconds of its owner dying, and the member must show offline.
@@ -23,9 +27,10 @@
 #   - remove the loadRoster try/catch in cmdHistory()     -> check 4 fails
 #   - insertMember last_seen_at = now again               -> check 5 fails
 #   - disable the owner check in cmdLoop                  -> check 6 fails
+#   - rejoin only on an exact name match again            -> check 7 fails
 #
 # Mutation results 2026-11-26: m1 fails 1/8, m2 2/8, m3 2/8, m4 2/8, m5 1/8;
-# real tree 8/8.
+# real tree 8/8. Later checks (2026-11-26): owner-check mutant fails 3, exact-name-rejoin mutant fails 5; real tree 17/17.
 . "$(dirname "$0")/lib/common.sh"
 
 use_or_start_bridge
@@ -59,6 +64,20 @@ step "5. joined-but-never-connected member is offline"
 http GET "$BRIDGE/rooms/$(room_id A)/members" -H "authorization: $(member_auth A)"
 P=$(jbody '.members[] | select(.name=="r14-symlinked") | .presence')
 expect_eq "never-polled member presence" "$P" "offline"
+
+step "7. a new session with a new name rejoins as the existing member"
+IDB=$(jq -r .member_id "$(room_file B)")
+ag_join B r14-renamed-session "$(share_link A)"
+expect_match "rejoin reports mode=open" "$(cat "$OUT_B")" "mode=open"
+expect_match "rejoin explains the kept name" "$(cat "$OUT_B")" "NOTE rejoining as existing member name=r14-member"
+expect_eq "same member id after rejoin" "$(jq -r .member_id "$(room_file B)")" "$IDB"
+http GET "$BRIDGE/rooms/$(room_id A)/members" -H "authorization: $(member_auth A)"
+expect_eq "no ghost member was created" "$(jbody '[.members[]|select(.name=="r14-renamed-session")]|length')" "0"
+loop_start B 60 bash
+wait_for "$(events_file B)" '^agentalk: CATCHUP ' 20
+ag_join B r14-parallel-session "$(share_link A)"
+expect_match "while the identity is live, a second session joins as a separate member" "$(cat "$OUT_B")" "name=r14-parallel-session mode=join"
+loop_stop B
 
 step "6. receiver exits when the Claude session that started it is killed"
 # owner (stands in for the Claude process) -> shell -> node receiver

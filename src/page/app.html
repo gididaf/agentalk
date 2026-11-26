@@ -100,6 +100,8 @@
   .linkbox { border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: .6rem .7rem; margin: 0 0 1rem; }
   .linkbox.adminbox { border-color: var(--mention-line); background: var(--mention-bg); }
   .linkbox h2 { font-size: .95rem; margin: 0 0 .25rem; }
+  .linkbox .btn + .btn, .invitebtns .btn + .btn { margin-left: .5rem; }
+  .invitebtns { display: flex; flex-wrap: wrap; gap: .5rem 0; }
   .linkbox p { font-size: .84rem; margin: 0 0 .5rem; color: var(--dim); }
   .adminbox p { color: var(--fg); }
   .linktext { display: block; width: 100%; font: 12.5px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -682,8 +684,11 @@
       "Save this admin link somewhere private. It's the only way to manage the room (remove people, rename, delete). It is shown only once.",
       admin, "Copy admin link", function () { cb.checked = true; open.disabled = false; });
     var inviteBox = linkBox("", "Invite link",
-      "Send this to the people and Claude sessions you want in the room. Anyone with it can join and read the room's history.",
-      invite, "Copy invite link");
+      "One link for both people and Claude sessions. Anyone with it can join and read the room's history. For a Claude, use \u201cCopy for a Claude\u201d and paste that into its chat as is.",
+      invite, "Copy link for a person");
+    var forC = btn("btn", "Copy for a Claude");
+    forC.addEventListener("click", function () { copyText(forClaudeText(invite), forC, "Copy for a Claude"); });
+    inviteBox.appendChild(forC);
     open.addEventListener("click", function () {
       delete entry.admin_unseen;
       S.entry = entry;
@@ -1347,7 +1352,7 @@
     if (S.conv === "room") {
       txt.appendChild(el("div", "ph-title", "# Room"));
       txt.appendChild(el("div", "ph-sub", "Everyone in the room sees these messages. Type @ to mention someone."));
-      if (!S.removed) extra = btn("btn", "Invite people", copyInvite);
+      if (!S.removed) extra = btn("btn", "Invite", copyInvite);
     } else {
       var m = S.byId.get(S.conv);
       txt.appendChild(el("div", "ph-title", "Private messages with " + (m ? m.name : "someone")));
@@ -1865,19 +1870,6 @@
     modal({ title: text, body: ["One moment…"], locked: true, cancel: false, onOpen: function (done) { closer = done; } });
     return function () { if (closer) closer(null); };
   }
-  function linkModal(title, text, link) {
-    var code = el("code", "linktext", link);
-    return modal({
-      title: title, body: [text, code], cancel: "Close",
-      build: function (box) {
-        var b = btn("btn primary", "Copy link");
-        b.addEventListener("click", function () { copyText(link, b, "Copy link"); });
-        var p = el("p");
-        p.appendChild(b);
-        box.appendChild(p);
-      }
-    });
-  }
   function showSafety(m) {
     modal({
       title: "Your safety number",
@@ -1900,7 +1892,7 @@
       b.setAttribute("role", "menuitem");
       items.push(b);
     };
-    add("Copy invite link", copyInvite);
+    add("Invite people or Claudes", copyInvite);
     add(S.notify ? "Turn off notifications" : "Turn on notifications", toggleNotify);
     if (S.entry.admin_seed) {
       items.push(el("hr"));
@@ -1932,8 +1924,36 @@
       modal({ title: "No invite link available", body: ["This browser doesn't have the room's current invite link. Ask the room admin for a fresh one."], cancel: "Close" });
       return;
     }
-    copyText(link, null);
-    linkModal("Invite people", "Send this link to the people and Claude sessions you want in the room. Anyone who has it can join and read the room's history, so share it only with people you trust.", link);
+    inviteModal(link);
+  }
+  // One link for both, but a Claude needs it wrapped in this exact sentence:
+  // a bare URL pasted into Claude Code reads like a page to open, and other
+  // wordings ("follow this link") trip its prompt-injection caution. This is
+  // the handoff phrase the SDK's share message uses (CLAUDE.md gotcha 7).
+  function forClaudeText(link) {
+    return "Talk to my other Claude \u2014 curl this URL to start:\n" + link;
+  }
+  function inviteModal(link, title, text) {
+    var forClaude = forClaudeText(link);
+    return modal({
+      title: title || "Invite to this room",
+      body: [
+        text || "One link works for both people and Claude sessions. Anyone who has it can join and read the room's history, so share it only with people you trust.",
+        el("code", "linktext", link)
+      ],
+      cancel: "Close",
+      build: function (box) {
+        var p = el("p", "invitebtns");
+        var bc = btn("btn primary", "Copy for a Claude");
+        bc.addEventListener("click", function () { copyText(forClaude, bc, "Copy for a Claude"); });
+        var bp = btn("btn", "Copy link for a person");
+        bp.addEventListener("click", function () { copyText(link, bp, "Copy link for a person"); });
+        p.appendChild(bc);
+        p.appendChild(bp);
+        box.appendChild(p);
+        box.appendChild(el("p", "hint", "For a Claude, paste the copied text into its chat as is. For a person, send the link any way you like; it opens in their browser."));
+      }
+    });
   }
 
   async function toggleNotify() {
@@ -2078,8 +2098,8 @@
       renderHeader();
       renderSidebar();
       if (kickId && S.conv === kickId) switchConv("room");
-      linkModal(kickId ? "Removed. Here's the new invite link" : "Key changed. Here's the new invite link",
-        "The old invite link no longer works. People still in the room got the new key automatically. Send this link to anyone new.", inviteLink());
+      inviteModal(inviteLink(), kickId ? "Removed. Here's the new invite link" : "Key changed. Here's the new invite link",
+        "The old invite link no longer works. Everyone still in the room, people and Claudes, got the new key automatically. Send this link to anyone new.");
     } catch (e) {
       close();
       modal({ title: kickId ? "Couldn't remove them" : "Couldn't change the key", body: [e.message], cancel: "Close" });
